@@ -2397,7 +2397,41 @@ async fn config_reveal_requires_reauth_then_shows_values_no_store() {
         extract_csrf(&get_body(resp).await)
     };
 
-    // Without a re-auth window the reveal bounces to /reauth.
+    // Without a re-auth window the config partial stays masked.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/partials/config")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("••••••••"), "masked by default: {body}");
+    assert!(!body.contains("postgres://user:pass@host/db"), "{body}");
+    assert!(
+        body.contains(r#"hx-post="/apps/alpha/config/reveal""#),
+        "{body}"
+    );
+
+    // Without a re-auth window the reveal bounces to /reauth (htmx gets an
+    // HX-Redirect so the styled page stays put; a plain form gets a 303).
+    let resp = test::call_service(
+        &app,
+        form_request("/apps/alpha/config/reveal", format!("csrf_token={csrf}"))
+            .insert_header(("HX-Request", "true"))
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()
+            .get("HX-Redirect")
+            .map(|v| v.to_str().unwrap()),
+        Some("/reauth?next=/apps/alpha/config")
+    );
     let resp = test::call_service(
         &app,
         form_request("/apps/alpha/config/reveal", format!("csrf_token={csrf}"))
@@ -2431,6 +2465,67 @@ async fn config_reveal_requires_reauth_then_shows_values_no_store() {
     assert_eq!(resp.status(), StatusCode::SEE_OTHER);
     let cookie = response_cookie(&resp).unwrap_or(cookie);
 
+    // The redirect target's partial now renders revealed inside the styled
+    // shell: unmasked, no-store, each value in a readonly copyable field.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/partials/config")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get("cache-control"),
+        Some(&actix_web::http::header::HeaderValue::from_static(
+            "no-store"
+        )),
+        "revealed values are never cached"
+    );
+    let body = get_body(resp).await;
+    assert!(
+        body.contains(r#"value="postgres://user:pass@host/db""#),
+        "{body}"
+    );
+    assert!(body.contains(r#"value="s3cr3t""#), "{body}");
+    assert!(
+        body.contains("readonly"),
+        "values sit in readonly fields: {body}"
+    );
+    assert!(body.contains(r#"data-copy="env-value-1""#), "{body}");
+    assert!(body.contains(r#"id="config-card""#), "{body}");
+    assert!(!body.contains("••••••••"), "values are unmasked: {body}");
+
+    // The htmx reveal swaps the same revealed card into the panel.
+    let resp = test::call_service(
+        &app,
+        form_request("/apps/alpha/config/reveal", format!("csrf_token={csrf}"))
+            .insert_header(("HX-Request", "true"))
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get("cache-control"),
+        Some(&actix_web::http::header::HeaderValue::from_static(
+            "no-store"
+        )),
+        "revealed values are never cached"
+    );
+    let body = get_body(resp).await;
+    assert!(
+        body.contains(r#"value="postgres://user:pass@host/db""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"id="config-card""#),
+        "swaps the same card: {body}"
+    );
+    assert!(!body.contains("••••••••"), "values are unmasked: {body}");
+
+    // A plain (no-JS) reveal POST still returns the revealed fragment directly.
     let resp = test::call_service(
         &app,
         form_request("/apps/alpha/config/reveal", format!("csrf_token={csrf}"))
