@@ -1,6 +1,6 @@
 <div class="space-y-6">
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
-    <h3 class="text-sm font-medium text-white">Linked apps</h3>
+    <h2 class="text-sm font-medium text-white">Linked apps</h2>
     {% if links.is_empty() %}
     <p class="mt-2 text-sm text-slate-400">No apps are linked to this service.</p>
     {% else %}
@@ -35,7 +35,7 @@
       </li>
       {% endfor %}
     </ul>
-    <p class="mt-2 text-xs text-slate-500">
+    <p class="mt-2 text-xs text-slate-400">
       Promote makes this service the app's primary URL variable and restarts the app.
     </p>
     {% endif %}
@@ -43,7 +43,7 @@
 
   {% if can_manage %}
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
-    <h3 class="text-sm font-medium text-white">Link an app</h3>
+    <h2 class="text-sm font-medium text-white">Link an app</h2>
     {% if available_apps.is_empty() %}
     <p class="mt-2 text-sm text-slate-400">No unlinked apps available.</p>
     {% else %}
@@ -61,11 +61,11 @@
         </select>
       </div>
       <button type="submit"
-              class="app-action rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+              class="app-action rounded-md bg-blue-600 px-4 py-2 text-sm font-medium on-accent hover:bg-blue-700">
         <span class="app-action-label">Link</span>
       </button>
     </form>
-    <p class="mt-2 text-xs text-slate-500">
+    <p class="mt-2 text-xs text-slate-400">
       Linking sets the service URL on the app and restarts it.
     </p>
     {% endif %}

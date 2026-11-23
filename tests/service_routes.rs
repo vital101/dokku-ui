@@ -1942,7 +1942,7 @@ async fn service_metrics_partial_renders_svg_charts() {
     assert!(body.contains(r#"hx-trigger="every 60s""#), "{body}");
     assert!(body.contains("range=1h"), "{body}");
     assert_eq!(body.matches(r#"hx-swap-oob="true""#).count(), 2);
-    assert_eq!(body.matches("bg-emerald-600").count(), 1);
+    assert_eq!(body.matches("bg-emerald-700").count(), 1);
 }
 
 #[tokio::test]

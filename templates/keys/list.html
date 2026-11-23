@@ -52,7 +52,7 @@
 </div>
 
 <div class="mt-6 max-w-2xl rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-  <h3 class="text-sm font-medium text-white">Add a key</h3>
+  <h2 class="text-sm font-medium text-white">Add a key</h2>
   <form method="post" action="/keys" class="mt-4 space-y-4">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div>
@@ -69,7 +69,7 @@
       <p class="mt-2 text-xs text-slate-400">Paste the contents of the <span class="font-mono">.pub</span> file (one line).</p>
     </div>
     <button type="submit"
-            class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+            class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium on-accent hover:bg-blue-700">
       Add key
     </button>
   </form>

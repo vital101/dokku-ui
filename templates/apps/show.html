@@ -16,7 +16,7 @@
           data-action-form>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
-              class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">
+              class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
         <span class="app-action-label">Start</span>
       </button>
     </form>
@@ -25,7 +25,7 @@
           data-action-form>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
-              class="app-action rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700">
+              class="app-action rounded-md bg-amber-700 px-4 py-2 text-sm font-medium on-accent hover:bg-amber-800">
         <span class="app-action-label">Stop</span>
       </button>
     </form>
@@ -43,14 +43,14 @@
           data-action-form>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
-              class="app-action rounded-md bg-sky-700 px-4 py-2 text-sm font-medium text-white hover:bg-sky-600">
+              class="app-action rounded-md bg-sky-700 px-4 py-2 text-sm font-medium on-accent hover:bg-sky-600">
         <span class="app-action-label">Rebuild</span>
       </button>
     </form>
     <a href="/apps/{{ name }}/delete"
        hx-get="/apps/{{ name }}/partials/delete-confirm" hx-target="#modal-content"
        hx-swap="innerHTML"
-       class="app-action rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700">
+       class="app-action rounded-md bg-red-600 px-4 py-2 text-sm font-medium on-accent hover:bg-red-700">
       Delete app
     </a>
   </div>

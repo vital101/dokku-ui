@@ -16,9 +16,12 @@
   --color-slate-100: #0f172a;
   --color-white: #0f172a;
   --color-emerald-400: #047857;
+  --color-emerald-300: #065f46;
   --color-red-400: #b91c1c;
   --color-red-300: #b91c1c;
   --color-amber-400: #b45309;
+  --color-amber-300: #92400e;
+  --color-amber-100: #92400e;
   --color-blue-400: #1d4ed8;
   --color-sky-400: #0369a1;
   --color-red-950: #fef2f2;
@@ -60,8 +63,21 @@
   min-height: 0;
 }
 
+/* Text on saturated accent backgrounds (bg-*-600/700 buttons and pills).
+   The light theme remaps --color-white to a dark ink for body text on the
+   light surfaces, so accent labels use this class to stay white in both
+   themes and keep >= 4.5:1 contrast against the accent background. */
+.on-accent {
+  color: #fff;
+}
+
 .app-action {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* WCAG 2.5.8 pointer target: at least 44 px tall regardless of py-* utility. */
+  min-height: 2.75rem;
 }
 .app-action[data-disabled] {
   pointer-events: none;

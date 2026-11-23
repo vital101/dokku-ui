@@ -1,10 +1,10 @@
 <div class="space-y-6">
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
-      <h3 class="text-sm font-medium text-white">Push to deploy</h3>
-      <span class="text-xs text-slate-500">updated {{ updated }}</span>
+      <h2 class="text-sm font-medium text-white">Push to deploy</h2>
+      <span class="text-xs text-slate-400">updated {{ updated }}</span>
     </div>
-    <p class="mt-1 text-xs text-slate-500">
+    <p class="mt-1 text-xs text-slate-400">
       Push a branch to this git remote to build and deploy the app.
     </p>
     <div class="mt-4 flex items-center gap-2">
@@ -18,9 +18,9 @@
   </div>
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Deploy public key</h3>
+    <h2 class="text-sm font-medium text-white">Deploy public key</h2>
     {% if let Some(key) = public_key %}
-    <p class="mt-1 text-xs text-slate-500">
+    <p class="mt-1 text-xs text-slate-400">
       Add this key as a read-only deploy key on private repositories dokku
       should fetch from.
     </p>
@@ -42,34 +42,34 @@
   </div>
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Git</h3>
+    <h2 class="text-sm font-medium text-white">Git</h2>
     <dl class="mt-4 grid gap-4 text-sm lg:grid-cols-3">
       <div>
-        <dt class="text-xs text-slate-500">Deploy branch</dt>
+        <dt class="text-xs text-slate-400">Deploy branch</dt>
         <dd class="font-mono text-slate-300">
-          {% if git.deploy_branch.is_empty() %}<span class="text-slate-500">global default</span>{% else %}{{ git.deploy_branch }}{% endif %}
+          {% if git.deploy_branch.is_empty() %}<span class="text-slate-400">global default</span>{% else %}{{ git.deploy_branch }}{% endif %}
         </dd>
       </div>
       <div>
-        <dt class="text-xs text-slate-500">Effective branch</dt>
+        <dt class="text-xs text-slate-400">Effective branch</dt>
         <dd class="font-mono text-slate-300">{{ git.computed_deploy_branch }}</dd>
       </div>
       <div>
-        <dt class="text-xs text-slate-500">Last updated</dt>
+        <dt class="text-xs text-slate-400">Last updated</dt>
         <dd class="font-mono text-slate-300">
-          {% if git.last_updated_at.is_empty() %}<span class="text-slate-500">—</span>{% else %}{{ git.last_updated_at }}{% endif %}
+          {% if git.last_updated_at.is_empty() %}<span class="text-slate-400">—</span>{% else %}{{ git.last_updated_at }}{% endif %}
         </dd>
       </div>
       <div>
-        <dt class="text-xs text-slate-500">Commit</dt>
+        <dt class="text-xs text-slate-400">Commit</dt>
         <dd class="break-all font-mono text-slate-300">
-          {% if git.sha.is_empty() %}<span class="text-slate-500">—</span>{% else %}{{ git.sha }}{% endif %}
+          {% if git.sha.is_empty() %}<span class="text-slate-400">—</span>{% else %}{{ git.sha }}{% endif %}
         </dd>
       </div>
       <div>
-        <dt class="text-xs text-slate-500">Source image</dt>
+        <dt class="text-xs text-slate-400">Source image</dt>
         <dd class="font-mono text-slate-300">
-          {% if git.source_image.is_empty() %}<span class="text-slate-500">—</span>{% else %}{{ git.source_image }}{% endif %}
+          {% if git.source_image.is_empty() %}<span class="text-slate-400">—</span>{% else %}{{ git.source_image }}{% endif %}
         </dd>
       </div>
     </dl>
@@ -79,14 +79,14 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
         <label for="deploy-branch" class="mb-1 block text-sm text-slate-400">
-          Deploy branch <span class="text-slate-500">(blank uses the global default)</span>
+          Deploy branch <span class="text-slate-400">(blank uses the global default)</span>
         </label>
         <input id="deploy-branch" type="text" name="deploy_branch" value="{{ git.deploy_branch }}"
                placeholder="{{ git.computed_deploy_branch }}"
                class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
       </div>
       <button type="submit"
-              class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+              class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
         Save
       </button>
     </form>
@@ -95,8 +95,8 @@
 
   {% if can_manage %}
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Deploy from git</h3>
-    <p class="mt-1 text-xs text-slate-500">
+    <h2 class="text-sm font-medium text-white">Deploy from git</h2>
+    <p class="mt-1 text-xs text-slate-400">
       Clone or fetch a repository into the app and optionally build it.
     </p>
     <form hx-post="/apps/{{ name }}/deploy/sync" hx-target="#modal-content" hx-swap="innerHTML"
@@ -123,7 +123,7 @@
       </div>
       <div class="lg:col-span-4">
         <button type="submit"
-                class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+                class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
           Sync and deploy
         </button>
       </div>
@@ -134,8 +134,8 @@
   {% if can_manage %}
   <div class="grid gap-6 lg:grid-cols-2">
     <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-      <h3 class="text-sm font-medium text-white">Deploy from image</h3>
-      <p class="mt-1 text-xs text-slate-500">
+      <h2 class="text-sm font-medium text-white">Deploy from image</h2>
+      <p class="mt-1 text-xs text-slate-400">
         Replace the app's code with a docker image.
       </p>
       <form hx-post="/apps/{{ name }}/deploy/from-image" hx-target="#modal-content" hx-swap="innerHTML"
@@ -147,14 +147,14 @@
                  class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
         </div>
         <button type="submit"
-                class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+                class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
           Deploy
         </button>
       </form>
     </div>
     <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-      <h3 class="text-sm font-medium text-white">Deploy from archive</h3>
-      <p class="mt-1 text-xs text-slate-500">
+      <h2 class="text-sm font-medium text-white">Deploy from archive</h2>
+      <p class="mt-1 text-xs text-slate-400">
         Replace the app's code with a tar, tar.gz, or zip archive.
       </p>
       <form hx-post="/apps/{{ name }}/deploy/from-archive" hx-target="#modal-content" hx-swap="innerHTML"
@@ -166,7 +166,7 @@
                  class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
         </div>
         <button type="submit"
-                class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+                class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
           Deploy
         </button>
       </form>
@@ -176,7 +176,7 @@
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
-      <h3 class="text-sm font-medium text-white">GitHub webhook</h3>
+      <h2 class="text-sm font-medium text-white">GitHub webhook</h2>
       {% if let Some(webhook) = webhook %}
       {% if webhook.enabled %}
       <span class="inline-flex items-center gap-2 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-400">
@@ -189,7 +189,7 @@
       {% endif %}
       {% endif %}
     </div>
-    <p class="mt-1 text-xs text-slate-500">
+    <p class="mt-1 text-xs text-slate-400">
       GitHub calls this URL on every push; a signed event for the configured
       repository and branch triggers a sync and deploy.
     </p>
@@ -234,7 +234,7 @@
           Enabled
         </label>
         <button type="submit"
-                class="app-action w-full rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+                class="app-action w-full rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
           Save
         </button>
       </div>
@@ -260,7 +260,7 @@
     </div>
     <div id="webhook-secret-panel" class="mt-3"></div>
     {% else %}
-    <p class="mt-3 text-xs text-slate-500">
+    <p class="mt-3 text-xs text-slate-400">
       Saving generates a webhook secret; GitHub must sign deliveries with it.
     </p>
     {% endif %}
@@ -269,7 +269,7 @@
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
-      <h3 class="text-sm font-medium text-white">Deploy history</h3>
+      <h2 class="text-sm font-medium text-white">Deploy history</h2>
       <a href="/apps/{{ name }}/activity" class="text-xs text-slate-400 hover:text-slate-200">All activity</a>
     </div>
     {% if history.is_empty() %}
@@ -303,7 +303,7 @@
        hx-trigger="load"
        hx-swap="innerHTML">
     <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-      <h3 class="text-sm font-medium text-white">Failed deploy logs</h3>
+      <h2 class="text-sm font-medium text-white">Failed deploy logs</h2>
       {% include "partials/loading.html" %}
     </div>
   </div>

@@ -18,7 +18,7 @@
       <input id="public_url" name="public_url" type="url" value="{{ public_url }}"
              placeholder="https://dokku-ui.example.com"
              class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none">
-      <p class="mt-1 text-xs text-slate-500">Canonical URL of this UI; used by future reset links and webhook docs.</p>
+      <p class="mt-1 text-xs text-slate-400">Canonical URL of this UI; used by future reset links and webhook docs.</p>
     </div>
 
     <div>
@@ -26,7 +26,7 @@
       <textarea id="login_banner" name="login_banner" rows="2" maxlength="280"
                 class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none"
                 placeholder="Scheduled maintenance at 22:00 UTC">{{ login_banner }}</textarea>
-      <p class="mt-1 text-xs text-slate-500">Shown above the sign-in form.</p>
+      <p class="mt-1 text-xs text-slate-400">Shown above the sign-in form.</p>
     </div>
 
     <div>
@@ -34,7 +34,7 @@
       <textarea id="app_filter" name="app_filter" rows="3"
                 class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none"
                 placeholder="dokku-ui&#10;*-internal-*">{{ app_filter }}</textarea>
-      <p class="mt-1 text-xs text-slate-500">One glob per line; matching apps are hidden from the dashboard. Hidden apps stay manageable by URL.</p>
+      <p class="mt-1 text-xs text-slate-400">One glob per line; matching apps are hidden from the dashboard. Hidden apps stay manageable by URL.</p>
     </div>
 
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -43,19 +43,19 @@
         <input id="activity_ttl" name="activity_ttl" type="number" min="60" max="31536000" value="{{ activity_ttl }}"
                placeholder="{{ activity_ttl_default }}"
                class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none">
-        <p class="mt-1 text-xs text-slate-500">Finished runs are pruned after this window. Blank uses the environment default ({{ activity_ttl_default }}s).</p>
+        <p class="mt-1 text-xs text-slate-400">Finished runs are pruned after this window. Blank uses the environment default ({{ activity_ttl_default }}s).</p>
       </div>
       <div>
         <label for="run_log_ttl" class="mb-1 block text-sm font-medium text-slate-300">Run-log retention (seconds)</label>
         <input id="run_log_ttl" name="run_log_ttl" type="number" min="60" max="31536000" value="{{ run_log_ttl }}"
                placeholder="{{ run_log_ttl_default }}"
                class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none">
-        <p class="mt-1 text-xs text-slate-500">Run output lines are pruned after this window. Blank uses the environment default ({{ run_log_ttl_default }}s).</p>
+        <p class="mt-1 text-xs text-slate-400">Run output lines are pruned after this window. Blank uses the environment default ({{ run_log_ttl_default }}s).</p>
       </div>
     </div>
 
     <button type="submit"
-            class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+            class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium on-accent hover:bg-blue-700">
       Save settings
     </button>
   </form>

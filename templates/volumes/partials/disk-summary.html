@@ -4,7 +4,7 @@
     <span class="text-slate-400">Host disk</span>
     <span class="text-white">
       {{ used_label }} used of {{ total_label }}
-      <span class="text-slate-500">({{ avail_label }} free)</span>
+      <span class="text-slate-400">({{ avail_label }} free)</span>
     </span>
   </div>
   {% if let Some(percent) = percent %}

@@ -6,7 +6,7 @@
 {% block content %}
 <div class="max-w-lg">
   <div class="rounded-lg border border-red-800 bg-slate-900/50 p-6">
-    <h3 class="text-base font-medium text-white">Destroy {{ plugin.display_name() }} service</h3>
+    <h2 class="text-base font-medium text-white">Destroy {{ plugin.display_name() }} service</h2>
     <p class="mt-2 text-sm text-slate-400">
       Are you sure you want to destroy <span class="font-mono text-white">{{ service }}</span>?
       The container and its data will be deleted. This action cannot be undone.
@@ -24,11 +24,11 @@
       </div>
       <div class="flex gap-3">
         <button type="submit"
-                class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700">
+                class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium on-accent hover:bg-red-700">
           Yes, destroy service
         </button>
         <a href="/services/{{ plugin }}/{{ service }}"
-           class="rounded-md border border-slate-700 px-4 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800">
+           class="rounded-md border border-slate-700 px-4 py-3 text-sm font-medium text-slate-300 hover:bg-slate-800">
           Cancel
         </a>
       </div>

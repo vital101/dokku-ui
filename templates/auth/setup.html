@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
   <title>Setup - Dokku UI</title>
   <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body class="flex min-h-screen items-center justify-center bg-slate-950">
-  <div class="w-full max-w-sm">
+  <main class="w-full max-w-sm">
     <h1 class="mb-2 text-center text-2xl font-semibold text-white">Welcome to Dokku UI</h1>
     <p class="mb-6 text-center text-sm text-slate-400">Create the administrator account to get started.</p>
     {% if let Some(error) = error %}
@@ -26,7 +27,7 @@
         <label for="password" class="mb-1 block text-sm font-medium text-slate-300">Password</label>
         <input id="password" name="password" type="password" required minlength="12"
                class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none">
-        <p class="mt-1 text-xs text-slate-500">At least 12 characters.</p>
+        <p class="mt-1 text-xs text-slate-400">At least 12 characters.</p>
       </div>
       <div>
         <label for="confirm" class="mb-1 block text-sm font-medium text-slate-300">Confirm password</label>
@@ -34,10 +35,10 @@
                class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none">
       </div>
       <button type="submit"
-              class="w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500">
+              class="w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold on-accent hover:bg-indigo-500">
         Create account
       </button>
     </form>
-  </div>
+  </main>
 </body>
 </html>

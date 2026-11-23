@@ -86,12 +86,12 @@
     if (source) {
       stopStream();
       toggle.textContent = "Resume";
-      toggle.classList.remove("bg-emerald-600");
+      toggle.classList.remove("bg-emerald-700", "hover:bg-emerald-800");
       toggle.classList.add("bg-slate-800");
     } else {
       openStream();
       toggle.textContent = "Pause";
-      toggle.classList.add("bg-emerald-600");
+      toggle.classList.add("bg-emerald-700", "hover:bg-emerald-800");
       toggle.classList.remove("bg-slate-800");
     }
   });

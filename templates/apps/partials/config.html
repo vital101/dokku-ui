@@ -1,7 +1,7 @@
 <div class="space-y-6">
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
-      <h3 class="text-sm font-medium text-white">Environment variables</h3>
+      <h2 class="text-sm font-medium text-white">Environment variables</h2>
       {% if can_manage %}
       <a href="/apps/{{ name }}/config/edit"
          class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">Edit</a>
@@ -36,7 +36,7 @@
           Reveal values
         </button>
       </form>
-      <p class="text-xs text-slate-500">Revealing and editing require re-authentication.</p>
+      <p class="text-xs text-slate-400">Revealing and editing require re-authentication.</p>
     </div>
     {% endif %}
   </div>

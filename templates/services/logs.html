@@ -3,7 +3,7 @@
 {% block service_content %}
 <div class="space-y-6">
   <div class="flex items-center justify-between">
-    <h3 class="text-sm font-medium text-white">Logs</h3>
+    <h2 class="text-sm font-medium text-white">Logs</h2>
     <form hx-get="/services/{{ plugin }}/{{ service }}/partials/logs" hx-target="#app-panel" hx-swap="innerHTML"
           class="flex items-center gap-2">
       <label for="lines" class="text-sm text-slate-400">Lines</label>
@@ -19,10 +19,10 @@
   <div id="live-log-panel" class="hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4"
        data-stream-base="/services/{{ plugin }}/{{ service }}/logs/stream">
     <div class="mb-3 flex items-center justify-between">
-      <h3 class="text-sm font-medium text-white">Live tail</h3>
+      <h2 class="text-sm font-medium text-white">Live tail</h2>
       <div class="flex items-center gap-2">
         <button type="button" data-log-toggle
-                class="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500">Pause</button>
+                class="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium on-accent hover:bg-emerald-800">Pause</button>
         <button type="button" data-log-clear
                 class="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">Clear</button>
       </div>

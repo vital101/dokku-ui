@@ -2,7 +2,7 @@
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
       <div>
-        <h3 class="text-sm font-medium text-white">Deploy lock</h3>
+        <h2 class="text-sm font-medium text-white">Deploy lock</h2>
         <p class="mt-1 text-sm text-slate-400">
           A locked app rejects deploys until it is unlocked.
         </p>
@@ -40,7 +40,7 @@
   </div>
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Rename app</h3>
+    <h2 class="text-sm font-medium text-white">Rename app</h2>
     <p class="mt-1 text-sm text-slate-400">
       Renaming retires the old containers and rebuilds under the new name. The
       app's data, config, and domains move with it.
@@ -55,7 +55,7 @@
                class="w-64 rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
       </div>
       <button type="submit"
-              class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+              class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
         Rename
       </button>
     </form>
@@ -65,7 +65,7 @@
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
       <div>
-        <h3 class="text-sm font-medium text-white">Maintenance mode</h3>
+        <h2 class="text-sm font-medium text-white">Maintenance mode</h2>
         {% if maintenance_available %}
         <p class="mt-1 text-sm text-slate-400">
           While enabled, requests receive a maintenance page instead of the app.
@@ -98,7 +98,7 @@
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
       <div>
-        <h3 class="text-sm font-medium text-white">HTTP basic auth</h3>
+        <h2 class="text-sm font-medium text-white">HTTP basic auth</h2>
         {% if http_auth_available %}
         <p class="mt-1 text-sm text-slate-400">
           Protects the app with an HTTP basic-auth prompt. Add or remove users
@@ -143,7 +143,7 @@
                  class="w-48 rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
         </div>
         <button type="submit"
-                class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+                class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
           Add user
         </button>
       </form>
@@ -165,8 +165,8 @@
 
     {% if http_auth_available %}
     <div class="mt-6 border-t border-slate-800/50 pt-4">
-      <h4 class="text-sm font-medium text-white">Allowed IPs (basic-auth bypass)</h4>
-      <p class="mt-1 text-xs text-slate-500">
+      <h3 class="text-sm font-medium text-white">Allowed IPs (basic-auth bypass)</h3>
+      <p class="mt-1 text-xs text-slate-400">
         Requests from these addresses skip basic auth. The list applies to all
         domains.
       </p>
@@ -202,7 +202,7 @@
                    class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
           </div>
           <button type="submit"
-                  class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+                  class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
             Add
           </button>
         </form>

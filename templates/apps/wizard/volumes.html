@@ -22,7 +22,7 @@
   {% endif %}
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Selected volumes</h3>
+    <h2 class="text-sm font-medium text-white">Selected volumes</h2>
     {% if selected_rows.is_empty() %}
     <p class="mt-4 text-sm text-slate-400">
       No volumes selected yet. This step is optional — continue to the plan review to create the
@@ -64,7 +64,7 @@
   </div>
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Create named entry</h3>
+    <h2 class="text-sm font-medium text-white">Create named entry</h2>
     <form method="post" action="/apps/new/volumes/create" class="mt-4 flex items-end gap-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
@@ -81,11 +81,11 @@
                placeholder="/app/uploads">
       </div>
       <button type="submit"
-              class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+              class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium on-accent hover:bg-blue-700">
         Create + mount
       </button>
     </form>
-    <p class="mt-2 text-xs text-slate-500">
+    <p class="mt-2 text-xs text-slate-400">
       The host directory is created under dokku's storage directory with the default
       <code class="text-slate-400">storage:create</code> host path; no host path is picked here.
     </p>
@@ -93,7 +93,7 @@
 
   {% if entries_error.is_none() %}
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Attach registered entry</h3>
+    <h2 class="text-sm font-medium text-white">Attach registered entry</h2>
     {% if entries.is_empty() %}
     <p class="mt-4 text-sm text-slate-400">No storage entries are registered on this host.</p>
     {% else %}
@@ -115,7 +115,7 @@
                placeholder="/data">
       </div>
       <button type="submit"
-              class="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+              class="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
         Attach
       </button>
     </form>
@@ -124,7 +124,7 @@
   {% endif %}
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Attach host path</h3>
+    <h2 class="text-sm font-medium text-white">Attach host path</h2>
     <form method="post" action="/apps/new/volumes/attach-path" class="mt-4 flex items-end gap-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
@@ -140,11 +140,11 @@
                placeholder="/mnt/shared">
       </div>
       <button type="submit"
-              class="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+              class="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
         Mount
       </button>
     </form>
-    <p class="mt-2 text-xs text-slate-500">
+    <p class="mt-2 text-xs text-slate-400">
       Mounts an existing host directory or docker volume with the colon-form
       <code class="text-slate-400">storage:mount</code> argument.
     </p>
@@ -153,7 +153,7 @@
   <div class="flex items-center gap-3">
     <a href="/apps/new/services" class="text-sm text-slate-400 hover:text-slate-200">Back</a>
     <a href="/apps/new/review"
-       class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+       class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium on-accent hover:bg-blue-700">
       Review plan
     </a>
   </div>

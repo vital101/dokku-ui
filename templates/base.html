@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
   <title>{% block title %}Dokku UI{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.ico">
   <link rel="stylesheet" href="/static/css/app.css">
@@ -18,21 +19,21 @@
       <a href="/" class="mb-6 block text-lg font-semibold text-white">Dokku UI</a>
       <ul class="space-y-1 text-sm">
         <li>
-          <a href="/" class="block rounded-md px-3 py-2 text-slate-300 hover:bg-slate-800 hover:text-white">Apps</a>
+          <a href="/" class="block rounded-md px-3 py-3 text-slate-300 hover:bg-slate-800 hover:text-white">Apps</a>
         </li>
         <li>
-          <a href="/activity" class="block rounded-md px-3 py-2 text-slate-300 hover:bg-slate-800 hover:text-white">Activity</a>
+          <a href="/activity" class="block rounded-md px-3 py-3 text-slate-300 hover:bg-slate-800 hover:text-white">Activity</a>
         </li>
         <li id="admin-nav" hx-get="/partials/admin-nav" hx-trigger="load" hx-swap="outerHTML"></li>
       </ul>
-      <p class="mt-6 mb-2 px-3 text-xs font-medium uppercase tracking-wide text-slate-500">Services</p>
+      <p class="mt-6 mb-2 px-3 text-xs font-medium uppercase tracking-wide text-slate-400">Services</p>
       <ul class="space-y-1 text-sm">
         <li id="service-nav" hx-get="/partials/service-nav" hx-trigger="load" hx-swap="outerHTML"></li>
       </ul>
-      <p class="mt-6 mb-2 px-3 text-xs font-medium uppercase tracking-wide text-slate-500">Storage</p>
+      <p class="mt-6 mb-2 px-3 text-xs font-medium uppercase tracking-wide text-slate-400">Storage</p>
       <ul class="space-y-1 text-sm">
         <li>
-          <a href="/volumes" class="block rounded-md px-3 py-2 text-slate-300 hover:bg-slate-800 hover:text-white">Volumes</a>
+          <a href="/volumes" class="block rounded-md px-3 py-3 text-slate-300 hover:bg-slate-800 hover:text-white">Volumes</a>
         </li>
       </ul>
     </nav>
@@ -41,9 +42,9 @@
         <h1 class="text-sm font-medium text-slate-300">{% block heading %}{% endblock %}</h1>
         <form method="post" action="/logout" class="flex items-center gap-3">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="button" data-theme-toggle class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">Theme</button>
-          <a href="/password" class="text-sm text-slate-400 hover:text-slate-200">{{ email }}</a>
-          <button type="submit" class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">Log out</button>
+          <button type="button" data-theme-toggle class="rounded-md bg-slate-800 px-3 py-3 text-sm font-medium text-slate-200 hover:bg-slate-700">Theme</button>
+          <a href="/password" class="rounded-md px-3 py-3 text-sm text-slate-400 hover:bg-slate-800 hover:text-slate-200">{{ email }}</a>
+          <button type="submit" class="rounded-md bg-slate-800 px-3 py-3 text-sm font-medium text-slate-200 hover:bg-slate-700">Log out</button>
         </form>
       </header>
       <main class="p-6">
@@ -75,7 +76,7 @@
       <a data-palette-link href="#"
          class="flex items-center justify-between rounded-md px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white">
         <span data-palette-label></span>
-        <span data-palette-group class="text-xs uppercase tracking-wide text-slate-500"></span>
+        <span data-palette-group class="text-xs uppercase tracking-wide text-slate-400"></span>
       </a>
     </li>
   </template>

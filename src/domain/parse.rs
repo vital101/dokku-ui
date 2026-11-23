@@ -969,19 +969,45 @@ pub fn clamp_log_lines(raw: Option<&str>) -> u32 {
 }
 
 fn strip_ansi(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            if chars.next() == Some('[') {
-                for esc in chars.by_ref() {
-                    if ('@'..='~').contains(&esc) {
-                        break;
-                    }
+    strip_ansi_streaming(input, &mut String::new())
+}
+
+/// Like [`strip_ansi`], but for chunked streams (SSE live tails): an escape
+/// sequence split across chunk boundaries is kept in `carry` and completed by
+/// the next call instead of leaking its tail (e.g. a bare `32m`) into the
+/// output.
+pub fn strip_ansi_streaming(input: &str, carry: &mut String) -> String {
+    let mut buf = std::mem::take(carry);
+    buf.push_str(input);
+    let mut out = String::with_capacity(buf.len());
+    let mut rest = buf.as_str();
+    loop {
+        let Some(i) = rest.find('\x1b') else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        if after.is_empty() {
+            // Lone trailing ESC: wait for the next chunk.
+            carry.push('\x1b');
+            break;
+        }
+        if let Some(seq) = after.strip_prefix('[') {
+            match seq.find(|c: char| ('@'..='~').contains(&c)) {
+                Some(j) => rest = &seq[j + 1..],
+                None => {
+                    // Incomplete CSI sequence at the chunk boundary.
+                    carry.push('\x1b');
+                    carry.push_str(after);
+                    break;
                 }
             }
         } else {
-            out.push(c);
+            // Two-character escape: ESC plus one character.
+            let mut chars = after.chars();
+            chars.next();
+            rest = chars.as_str();
         }
     }
     out
@@ -1652,6 +1678,23 @@ mod tests {
     #[test]
     fn parses_empty_logs() {
         assert!(parse_logs("").is_empty());
+    }
+
+    #[test]
+    fn strip_ansi_streaming_carries_split_escapes_across_chunks() {
+        let mut carry = String::new();
+        // A CSI sequence split mid-parameter must not leak "32m".
+        assert_eq!(strip_ansi_streaming("\x1b[3", &mut carry), "");
+        assert_eq!(
+            strip_ansi_streaming("2mGET /healthz 200\x1b", &mut carry),
+            "GET /healthz 200"
+        );
+        assert_eq!(strip_ansi_streaming("[0m\n", &mut carry), "\n");
+        assert!(carry.is_empty());
+        // A lone trailing ESC is held back, and a two-char escape is dropped.
+        assert_eq!(strip_ansi_streaming("ok\x1b", &mut carry), "ok");
+        assert_eq!(strip_ansi_streaming("c", &mut carry), "");
+        assert!(carry.is_empty());
     }
 
     #[test]

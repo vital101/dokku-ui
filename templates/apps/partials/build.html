@@ -1,8 +1,8 @@
 <div class="space-y-6">
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
-      <h3 class="text-sm font-medium text-white">Buildpacks</h3>
-      <span class="text-xs text-slate-500">updated {{ updated }}</span>
+      <h2 class="text-sm font-medium text-white">Buildpacks</h2>
+      <span class="text-xs text-slate-400">updated {{ updated }}</span>
     </div>
     {% if buildpacks.is_empty() %}
     <p class="mt-4 text-sm text-slate-400">
@@ -56,7 +56,7 @@
                  class="w-24 rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
         </div>
         <button type="submit"
-                class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+                class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
           Add
         </button>
       </form>
@@ -93,8 +93,8 @@
   </div>
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Builder</h3>
-    <p class="mt-1 text-xs text-slate-500">
+    <h2 class="text-sm font-medium text-white">Builder</h2>
+    <p class="mt-1 text-xs text-slate-400">
       Auto lets dokku detect the builder from the app's files. Changes take
       effect on the next deploy or rebuild.
     </p>
@@ -115,7 +115,7 @@
           </select>
         </div>
         <button type="submit"
-                class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+                class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
           Save
         </button>
       </form>
@@ -137,38 +137,38 @@
     {% endif %}
     <dl class="mt-4 grid gap-2 text-sm lg:grid-cols-3">
       <div>
-        <dt class="text-xs text-slate-500">Detected</dt>
+        <dt class="text-xs text-slate-400">Detected</dt>
         <dd class="font-mono text-slate-300">{{ builder.detected }}</dd>
       </div>
       <div>
-        <dt class="text-xs text-slate-500">Computed selected</dt>
+        <dt class="text-xs text-slate-400">Computed selected</dt>
         <dd class="font-mono text-slate-300">{{ builder.computed_selected }}</dd>
       </div>
       <div>
-        <dt class="text-xs text-slate-500">Build directory</dt>
+        <dt class="text-xs text-slate-400">Build directory</dt>
         <dd class="font-mono text-slate-300">{{ builder.build_dir }}</dd>
       </div>
     </dl>
   </div>
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Scheduler</h3>
-    <p class="mt-1 text-xs text-slate-500">
+    <h2 class="text-sm font-medium text-white">Scheduler</h2>
+    <p class="mt-1 text-xs text-slate-400">
       Auto uses the global default. Selection takes effect on the next deploy
       or rebuild. Per-scheduler properties require a newer dokku release than
       this host runs.
     </p>
     <dl class="mt-4 grid gap-2 text-sm lg:grid-cols-3">
       <div>
-        <dt class="text-xs text-slate-500">Selected</dt>
+        <dt class="text-xs text-slate-400">Selected</dt>
         <dd class="font-mono text-slate-300">{% if scheduler.selected.is_empty() %}—{% else %}{{ scheduler.selected }}{% endif %}</dd>
       </div>
       <div>
-        <dt class="text-xs text-slate-500">Computed selected</dt>
+        <dt class="text-xs text-slate-400">Computed selected</dt>
         <dd class="font-mono text-slate-300">{{ scheduler.computed_selected }}</dd>
       </div>
       <div>
-        <dt class="text-xs text-slate-500">Global selected</dt>
+        <dt class="text-xs text-slate-400">Global selected</dt>
         <dd class="font-mono text-slate-300">{{ scheduler.global_selected }}</dd>
       </div>
     </dl>
@@ -187,7 +187,7 @@
         </select>
       </div>
       <button type="submit"
-              class="app-action rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">
+              class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
         Save
       </button>
     </form>

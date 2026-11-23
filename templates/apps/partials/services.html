@@ -1,7 +1,7 @@
 <div class="space-y-6">
   <div class="flex items-center justify-between">
-    <h3 class="text-sm font-medium text-white">Linked services</h3>
-    <span class="text-xs text-slate-500">Updated {{ updated }}</span>
+    <h2 class="text-sm font-medium text-white">Linked services</h2>
+    <span class="text-xs text-slate-400">Updated {{ updated }}</span>
   </div>
 
   {% if links_unknown %}
@@ -11,7 +11,7 @@
   {% else if services.is_empty() %}
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <p class="text-sm text-slate-400">No services are linked to this app.</p>
-    <p class="mt-2 text-xs text-slate-500">
+    <p class="mt-2 text-xs text-slate-400">
       Link one from the host with <span class="font-mono">dokku postgres:link &lt;service&gt; {{ name }}</span>
       (or the equivalent for redis, mysql, mongo).
     </p>

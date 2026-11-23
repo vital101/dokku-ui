@@ -1,11 +1,11 @@
 <div class="space-y-6">
   <div class="flex items-center justify-between">
-    <h3 class="text-sm font-medium text-white">Processes</h3>
-    <span class="text-xs text-slate-500">Updated {{ updated }}</span>
+    <h2 class="text-sm font-medium text-white">Processes</h2>
+    <span class="text-xs text-slate-400">Updated {{ updated }}</span>
   </div>
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Formation</h3>
+    <h2 class="text-sm font-medium text-white">Formation</h2>
 
     {% if can_manage && scale_note.is_none() %}
     <form method="post" action="/apps/{{ name }}/scale"
@@ -40,10 +40,10 @@
               <input type="number" min="0" max="100" name="scale_{{ row.process_type }}" value="{{ desired }}"
                      class="w-20 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
               {% else %}
-              <span class="text-slate-500">{{ desired }}</span>
+              <span class="text-slate-400">{{ desired }}</span>
               {% endif %}
             {% else %}
-            <span class="text-slate-500">—</span>
+            <span class="text-slate-400">—</span>
             {% endif %}
           </td>
           {% endif %}
@@ -54,7 +54,7 @@
 
     {% if can_manage && scale_note.is_none() %}
       <button type="submit"
-              class="app-action mt-4 rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">
+              class="app-action mt-4 rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
         <span class="app-action-label">Apply scale</span>
       </button>
     </form>
@@ -63,11 +63,11 @@
     {% if let Some(note) = scale_note %}
     <p class="mt-4 text-sm text-slate-400">{{ note }}</p>
     {% endif %}
-    <p class="mt-4 text-xs text-slate-500">Scaling a process type to 0 stops its containers.</p>
+    <p class="mt-4 text-xs text-slate-400">Scaling a process type to 0 stops its containers.</p>
   </div>
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Containers</h3>
+    <h2 class="text-sm font-medium text-white">Containers</h2>
     {% if containers.is_empty() %}
     <p class="mt-4 text-sm text-slate-400">No running containers.</p>
     {% else %}
@@ -101,8 +101,8 @@
   </div>
 
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h3 class="text-sm font-medium text-white">Resource limits</h3>
-    <p class="mt-1 text-xs text-slate-500">
+    <h2 class="text-sm font-medium text-white">Resource limits</h2>
+    <p class="mt-1 text-xs text-slate-400">
       Empty fields are left unchanged. Clear removes all limits and
       reservations for the process type. Changes take effect on the next
       restart.
@@ -143,37 +143,37 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="process_type" value="{{ resource.process_type }}">
       <div>
-        <span class="block text-xs text-slate-500">Process</span>
+        <span class="block text-xs text-slate-400">Process</span>
         <span class="font-mono text-sm text-white">{{ resource.process_type }}</span>
       </div>
       <div>
-        <label class="block text-xs text-slate-500" for="limit-cpu-{{ resource.process_type }}">Limit CPU</label>
+        <label class="block text-xs text-slate-400" for="limit-cpu-{{ resource.process_type }}">Limit CPU</label>
         <input id="limit-cpu-{{ resource.process_type }}" type="text" name="limit_cpu" value="{{ resource.limit_cpu }}"
                class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
       </div>
       <div>
-        <label class="block text-xs text-slate-500" for="limit-memory-{{ resource.process_type }}">Limit memory</label>
+        <label class="block text-xs text-slate-400" for="limit-memory-{{ resource.process_type }}">Limit memory</label>
         <input id="limit-memory-{{ resource.process_type }}" type="text" name="limit_memory" value="{{ resource.limit_memory }}"
                class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
       </div>
       <div>
-        <label class="block text-xs text-slate-500" for="limit-swap-{{ resource.process_type }}">Limit swap</label>
+        <label class="block text-xs text-slate-400" for="limit-swap-{{ resource.process_type }}">Limit swap</label>
         <input id="limit-swap-{{ resource.process_type }}" type="text" name="limit_memory_swap" value="{{ resource.limit_memory_swap }}"
                class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
       </div>
       <div>
-        <label class="block text-xs text-slate-500" for="reserve-cpu-{{ resource.process_type }}">Reserve CPU</label>
+        <label class="block text-xs text-slate-400" for="reserve-cpu-{{ resource.process_type }}">Reserve CPU</label>
         <input id="reserve-cpu-{{ resource.process_type }}" type="text" name="reserve_cpu" value="{{ resource.reserve_cpu }}"
                class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
       </div>
       <div>
-        <label class="block text-xs text-slate-500" for="reserve-memory-{{ resource.process_type }}">Reserve memory</label>
+        <label class="block text-xs text-slate-400" for="reserve-memory-{{ resource.process_type }}">Reserve memory</label>
         <input id="reserve-memory-{{ resource.process_type }}" type="text" name="reserve_memory" value="{{ resource.reserve_memory }}"
                class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
       </div>
       <div class="flex gap-2">
         <button type="submit" name="action" value="save"
-                class="app-action rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500">
+                class="app-action rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium on-accent hover:bg-emerald-800">
           Save
         </button>
         <button type="submit" name="action" value="clear"

@@ -1,7 +1,7 @@
 <div class="space-y-6">
   {% if can_manage %}
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
-    <h3 class="text-sm font-medium text-white">Mount a volume</h3>
+    <h2 class="text-sm font-medium text-white">Mount a volume</h2>
     {% if mountable_apps.is_empty() %}
     <p class="mt-2 text-sm text-slate-400">No apps are available to mount into.</p>
     {% else %}
@@ -38,10 +38,10 @@
       </div>
       <div class="sm:col-span-2">
         <button type="submit"
-                class="app-action rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
+                class="app-action rounded-md bg-blue-600 px-4 py-2 text-sm font-medium on-accent hover:bg-blue-700">
           <span class="app-action-label">Mount volume</span>
         </button>
-        <p class="mt-2 text-xs text-slate-500">
+        <p class="mt-2 text-xs text-slate-400">
           The host path must already exist. The app needs a restart for the mount to take effect.
         </p>
       </div>
@@ -72,8 +72,9 @@
   <div class="overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50">
     <div class="flex items-center justify-between border-b border-slate-800 px-4 py-3">
       <a href="/apps/{{ app.app }}" class="font-medium text-white hover:underline">{{ app.app }}</a>
-      <span class="text-xs text-slate-500">{{ app.mount_count() }} mount{% if app.mount_count() != 1 %}s{% endif %}</span>
+      <span class="text-xs text-slate-400">{{ app.mount_count() }} mount{% if app.mount_count() != 1 %}s{% endif %}</span>
     </div>
+    <div class="overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-400">
         <tr>
@@ -88,8 +89,8 @@
       <tbody>
         {% for mount in app.mounts %}
         <tr class="border-b border-slate-800/50 last:border-0">
-          <td class="px-4 py-3 font-mono text-xs text-white">{{ mount.host }}</td>
-          <td class="px-4 py-3 font-mono text-xs text-slate-300">{{ mount.container }}</td>
+          <td class="max-w-72 break-all px-4 py-3 font-mono text-xs text-white">{{ mount.host }}</td>
+          <td class="break-all px-4 py-3 font-mono text-xs text-slate-300">{{ mount.container }}</td>
           <td class="px-4 py-3 text-xs text-slate-300">{% if mount.options.is_empty() %}—{% else %}{{ mount.options }}{% endif %}</td>
           <td class="px-4 py-3 text-xs text-slate-300">{{ mount.phases_label }}</td>
           <td class="px-4 py-3 text-xs text-slate-300">
@@ -121,6 +122,7 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
   </div>
   {% endfor %}
   {% endif %}

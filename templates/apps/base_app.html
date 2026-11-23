@@ -4,57 +4,57 @@
 {% block heading %}{{ name }}{% endblock %}
 
 {% block content %}
-<nav class="mb-6 flex gap-1 border-b border-slate-800">
+<nav class="mb-6 flex gap-1 overflow-x-auto whitespace-nowrap border-b border-slate-800">
   <a href="/apps/{{ name }}"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "overview" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "overview" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Overview
   </a>
   <a href="/apps/{{ name }}/processes"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "processes" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "processes" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Processes
   </a>
   <a href="/apps/{{ name }}/cron"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "cron" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "cron" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Cron
   </a>
   <a href="/apps/{{ name }}/build"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "build" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "build" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Build
   </a>
   <a href="/apps/{{ name }}/deploy"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "deploy" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "deploy" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Deploy
   </a>
   <a href="/apps/{{ name }}/tls"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "tls" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "tls" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     TLS
   </a>
   <a href="/apps/{{ name }}/services"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "services" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "services" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Services
   </a>
   <a href="/apps/{{ name }}/config"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "config" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "config" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Config
   </a>
   <a href="/apps/{{ name }}/domains"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "domains" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "domains" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Domains
   </a>
   <a href="/apps/{{ name }}/ports"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "ports" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "ports" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Ports
   </a>
   <a href="/apps/{{ name }}/logs"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "logs" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "logs" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Logs
   </a>
   <a href="/apps/{{ name }}/activity"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "activity" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "activity" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Activity
   </a>
   <a href="/apps/{{ name }}/settings"
-     class="rounded-t-md px-3 py-2 text-sm font-medium {% if active_tab == "settings" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
+     class="rounded-t-md px-3 py-3 text-sm font-medium {% if active_tab == "settings" %}border-b-2 border-emerald-500 text-white{% else %}text-slate-400 hover:text-white{% endif %}">
     Settings
   </a>
 </nav>

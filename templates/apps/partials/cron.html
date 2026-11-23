@@ -1,7 +1,7 @@
 <div class="space-y-6">
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
-      <h3 class="text-sm font-medium text-white">Cron tasks</h3>
+      <h2 class="text-sm font-medium text-white">Cron tasks</h2>
       <div class="flex items-center gap-2">
         {% if can_manage && any_active %}
         <form hx-post="/apps/{{ name }}/cron/suspend-all" hx-target="#modal-content" hx-swap="innerHTML"
@@ -16,12 +16,12 @@
         <form hx-post="/apps/{{ name }}/cron/resume-all" hx-target="#modal-content" hx-swap="innerHTML"
               method="post" data-action-form class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="app-action rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500">
+          <button type="submit" class="app-action rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium on-accent hover:bg-emerald-800">
             Resume all
           </button>
         </form>
         {% endif %}
-        <span class="text-xs text-slate-500">updated {{ updated }}</span>
+        <span class="text-xs text-slate-400">updated {{ updated }}</span>
       </div>
     </div>
     {% if rows.is_empty() %}
@@ -49,7 +49,7 @@
           <td class="py-2 pr-4 font-mono text-slate-300">{{ row.command }}</td>
           <td class="py-2 pr-4 text-slate-300">
             {{ row.concurrency_policy }}
-            {% if row.runs_in_maintenance %}<span class="ml-2 text-xs text-slate-500">runs in maintenance</span>{% endif %}
+            {% if row.runs_in_maintenance %}<span class="ml-2 text-xs text-slate-400">runs in maintenance</span>{% endif %}
           </td>
           <td class="py-2 pr-4">
             {% if row.suspended %}
@@ -74,7 +74,7 @@
                     method="post" data-action-form class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="cron_id" value="{{ row.id }}">
-                <button type="submit" class="app-action rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500">
+                <button type="submit" class="app-action rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium on-accent hover:bg-emerald-800">
                   Resume
                 </button>
               </form>

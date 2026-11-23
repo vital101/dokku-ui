@@ -2,7 +2,7 @@
 <div class="rounded-lg border border-dashed border-slate-800 p-10 text-center">
   <p class="text-sm text-slate-400">No {{ plugin.display_name() }} services yet.</p>
   {% if can_manage %}
-  <p class="mt-2 text-xs text-slate-500">
+  <p class="mt-2 text-xs text-slate-400">
     <a href="/services/{{ plugin }}/new" class="text-blue-400 hover:underline">Create one</a>
     to get started.
   </p>
@@ -23,8 +23,8 @@
     <tbody>
       {% for service in services %}
       <tr class="border-b border-slate-800/50 last:border-0">
-        <td class="px-4 py-3 font-medium text-white">
-          <a href="/services/{{ plugin }}/{{ service.service }}" class="hover:underline">{{ service.service }}</a>
+        <td class="font-medium text-white">
+          <a href="/services/{{ plugin }}/{{ service.service }}" class="block px-4 py-3 hover:underline">{{ service.service }}</a>
         </td>
         <td class="px-4 py-3">
           <span class="inline-flex items-center gap-2 rounded-full px-2.5 py-0.5 text-xs font-medium {{ service.status_badge_css() }}">

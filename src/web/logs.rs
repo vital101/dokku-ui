@@ -126,6 +126,9 @@ struct StreamState {
     keepalive: Duration,
     max_lifetime: Option<Duration>,
     ending: bool,
+    /// Tail of an ANSI escape sequence split across SSH chunks, so the live
+    /// tail renders like the REST logs (which strip the same codes).
+    ansi_carry: String,
 }
 
 /// Forwards output chunks as SSE `line` events; the stream ends when the
@@ -159,6 +162,7 @@ fn live_stream_with(
             keepalive,
             max_lifetime,
             ending: false,
+            ansi_carry: String::new(),
         },
         |mut state| async move {
             loop {
@@ -184,7 +188,11 @@ fn live_stream_with(
                 match tokio::time::timeout(keepalive_wait.min(until_max), state.rx.recv()).await {
                     Ok(Some(chunk)) => {
                         state.last_emit = Instant::now();
-                        return Some((Ok(line_events(&chunk)), state));
+                        let cleaned = crate::domain::parse::strip_ansi_streaming(
+                            &chunk,
+                            &mut state.ansi_carry,
+                        );
+                        return Some((Ok(line_events(&cleaned)), state));
                     }
                     Ok(None) => {
                         state.task.take();
@@ -297,6 +305,32 @@ mod tests {
         );
         assert_eq!(line_events(""), Bytes::new());
         assert_eq!(line_events("\n"), Bytes::new());
+    }
+
+    #[tokio::test]
+    async fn live_stream_strips_ansi_even_across_chunk_boundaries() {
+        let (tx, rx) = mpsc::channel::<String>(4);
+        let task = tokio::spawn(async move {
+            // The CSI sequence is split mid-parameter across two SSH chunks.
+            tx.send("GET /hea\x1b[3".to_owned()).await.unwrap();
+            tx.send("2mlthz 200\x1b[0m\n".to_owned()).await.unwrap();
+            drop(tx);
+        });
+        let mut stream = Box::pin(live_stream_with(rx, task, Duration::from_secs(60), None));
+        let mut out = Vec::new();
+        while let Some(item) = stream.next().await {
+            let bytes = item.expect("no io error");
+            assert!(
+                !bytes.as_ref().contains(&0x1b),
+                "raw escape leaked: {bytes:?}"
+            );
+            out.push(bytes);
+        }
+        let joined = String::from_utf8(out.concat()).expect("utf8");
+        assert_eq!(
+            joined,
+            "event: line\ndata: GET /hea\n\nevent: line\ndata: lthz 200\n\n"
+        );
     }
 
     #[test]
