@@ -79,6 +79,14 @@
   .field {
     @apply w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none;
   }
+  /* Selects size to their content box, not the line box, so with identical
+     padding they render ~1.5px shorter than inputs. Pin single-line fields
+     to one height (text-sm line + py-1 + border) so inputs and selects in
+     the same row match exactly. Textareas keep their rows-driven height. */
+  input.field,
+  select.field {
+    height: 1.875rem;
+  }
 }
 
 .app-action {
