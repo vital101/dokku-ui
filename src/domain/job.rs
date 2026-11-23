@@ -310,6 +310,20 @@ impl JobSpec {
         self.is_destructive() || matches!(self, JobSpec::AppCreate { .. })
     }
 
+    /// For the deploy-from specs, the `(kind, app, value)` triple recorded in
+    /// `app_deploy_sources` at enqueue time and marked ok/failed by the
+    /// executor (`None` for non-deploy specs). The kinds are the
+    /// `storage::deploy_sources::KIND_*` constants.
+    pub fn deploy_source(&self) -> Option<(&'static str, &str, &str)> {
+        use crate::storage::deploy_sources::{KIND_ARCHIVE, KIND_IMAGE, KIND_REPO};
+        match self {
+            JobSpec::GitSync { app, repo, .. } => Some((KIND_REPO, app, repo)),
+            JobSpec::GitFromImage { app, image } => Some((KIND_IMAGE, app, image)),
+            JobSpec::GitFromArchive { app, archive_url } => Some((KIND_ARCHIVE, app, archive_url)),
+            _ => None,
+        }
+    }
+
     /// Rebuilds the `DokkuCommand`s for this job, validating every name.
     pub fn to_commands(&self) -> Result<Vec<DokkuCommand>, JobSpecError> {
         match self {

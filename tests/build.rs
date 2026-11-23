@@ -16,6 +16,7 @@ use dokku_ui::domain::AppName;
 use dokku_ui::domain::command::DokkuCommand;
 use dokku_ui::settings::Settings;
 use dokku_ui::storage;
+use dokku_ui::storage::deploy_sources::SqliteDeploySources;
 use dokku_ui::storage::jobs::SqliteJobsRepo;
 use dokku_ui::storage::runs::SqliteRunsRepo;
 use dokku_ui::storage::webhooks::SqliteWebhooksRepo;
@@ -89,6 +90,8 @@ async fn harness(client: MockClient) -> (AppState, Arc<MockClient>, tempfile::Te
             action_runs: Arc::new(SqliteRunsRepo::new(pool.clone())),
             jobs: Arc::new(SqliteJobsRepo::new(pool.clone())),
             webhooks: Arc::new(SqliteWebhooksRepo::new(pool.clone())),
+
+            deploy_sources: Arc::new(SqliteDeploySources::new(pool.clone())),
             capabilities: Arc::new(dokku_ui::dokku::CapabilitiesStore::new(
                 dokku.clone(),
                 pool.clone(),

@@ -1,5 +1,5 @@
 use actix_session::Session;
-use actix_web::{HttpRequest, HttpResponse, web};
+use actix_web::{HttpRequest, HttpResponse, ResponseError, web};
 use askama::Template;
 use serde::Deserialize;
 
@@ -46,6 +46,36 @@ struct DomainsPartial<'a> {
     current_list: String,
     updated: String,
     can_manage: bool,
+}
+
+/// Confirmation modal for `domains:remove`. Rendered into `#modal-content` by
+/// `remove_confirm`; its inner form posts to the real `/domains/remove`
+/// endpoint, which stays the only place a run is enqueued.
+#[derive(Template)]
+#[template(path = "apps/partials/domains_remove_confirm.html")]
+struct DomainsRemoveConfirm<'a> {
+    name: &'a str,
+    csrf_token: &'a str,
+    domains: Vec<String>,
+    /// The raw form field, echoed into the hidden input so the action
+    /// endpoint re-validates exactly what the user submitted.
+    raw: String,
+}
+
+/// Confirmation modal for `domains:set`, showing the diff between the current
+/// vhosts and the submitted list before anything runs.
+#[derive(Template)]
+#[template(path = "apps/partials/domains_set_confirm.html")]
+struct DomainsSetConfirm<'a> {
+    name: &'a str,
+    csrf_token: &'a str,
+    raw: String,
+    /// Current vhosts missing from the submitted list (removed by the set).
+    removed: Vec<String>,
+    /// Current vhosts kept by the submitted list.
+    kept: Vec<String>,
+    /// Submitted domains not currently configured.
+    added: Vec<String>,
 }
 
 fn partial_url(name: &str) -> String {
@@ -181,6 +211,165 @@ pub async fn set(
         &form.0.domains,
     )
     .await
+}
+
+/// Renders the confirmation modal for `domains:remove` into `#modal-content`.
+/// Never runs anything itself — the modal's inner form posts to
+/// `/domains/remove`, which stays the only enqueue point.
+pub async fn remove_confirm(
+    state: web::Data<AppState>,
+    session: Session,
+    req: HttpRequest,
+    path: web::Path<String>,
+    form: CsrfForm<DomainForm>,
+) -> Result<HttpResponse, AppError> {
+    let name = path.into_inner();
+    let raw = form.0.domain.trim().to_owned();
+    let (_app, domains) = match resolve_confirm(&state, &session, &req, &name, &raw).await {
+        Ok(resolved) => resolved,
+        Err(resp) => return Ok(resp),
+    };
+    if !is_htmx(&req) {
+        // No-JS forms post straight to the action endpoint; a confirm POST
+        // without htmx must never run anything.
+        return Ok(see_other(&format!("/apps/{name}/domains")));
+    }
+    let csrf_token = ensure_csrf(&session).await?;
+    render(&DomainsRemoveConfirm {
+        name: &name,
+        csrf_token: &csrf_token,
+        domains: domains.iter().map(|d| d.as_str().to_owned()).collect(),
+        raw,
+    })
+}
+
+/// Renders the confirmation modal for `domains:set`, including the diff
+/// between the current vhosts and the submitted list, so the user sees
+/// exactly which domains will be removed from the proxy.
+pub async fn set_confirm(
+    state: web::Data<AppState>,
+    session: Session,
+    req: HttpRequest,
+    path: web::Path<String>,
+    form: CsrfForm<DomainsForm>,
+) -> Result<HttpResponse, AppError> {
+    let name = path.into_inner();
+    let raw = form.0.domains.trim().to_owned();
+    let (app, domains) = match resolve_confirm(&state, &session, &req, &name, &raw).await {
+        Ok(resolved) => resolved,
+        Err(resp) => return Ok(resp),
+    };
+    if !is_htmx(&req) {
+        return Ok(see_other(&format!("/apps/{name}/domains")));
+    }
+    let current = match app_domains(&*state.dokku, app).await {
+        Ok(Some(report)) => report.vhosts,
+        Ok(None) => {
+            return Ok(reject_confirm(
+                &session,
+                &req,
+                &name,
+                "Could not read this app's current domains.",
+            ));
+        }
+        Err(err) => {
+            return Ok(reject_confirm(&session, &req, &name, &err.to_string()));
+        }
+    };
+    let submitted: Vec<String> = domains.iter().map(|d| d.as_str().to_owned()).collect();
+    let removed = current
+        .iter()
+        .filter(|c| !submitted.contains(c))
+        .cloned()
+        .collect();
+    let kept = current
+        .iter()
+        .filter(|c| submitted.contains(c))
+        .cloned()
+        .collect();
+    let added = submitted
+        .iter()
+        .filter(|s| !current.contains(s))
+        .cloned()
+        .collect();
+    let csrf_token = ensure_csrf(&session).await?;
+    render(&DomainsSetConfirm {
+        name: &name,
+        csrf_token: &csrf_token,
+        raw,
+        removed,
+        kept,
+        added,
+    })
+}
+
+/// Failure response for confirm requests: a modal error for htmx (htmx does
+/// not swap 4xx/5xx, so it must stay 200), flash + redirect otherwise.
+fn reject_confirm(session: &Session, req: &HttpRequest, name: &str, message: &str) -> HttpResponse {
+    if is_htmx(req) {
+        modal_error(message).unwrap_or_else(|err| err.error_response())
+    } else {
+        set_flash(session, FlashLevel::Error, message.to_owned());
+        see_other(&format!("/apps/{name}/domains"))
+    }
+}
+
+/// Shared validation for the confirm screens: valid app name, existing app,
+/// a caller who may manage apps, and a non-empty valid domain list. On
+/// failure returns an already-rendered response.
+async fn resolve_confirm(
+    state: &AppState,
+    session: &Session,
+    req: &HttpRequest,
+    name: &str,
+    raw: &str,
+) -> Result<(AppName, Vec<DomainName>), HttpResponse> {
+    if let Err(err) = AppName::try_from(name.to_owned()) {
+        return Err(reject_confirm(
+            session,
+            req,
+            name,
+            &format!("Invalid app name: {err}"),
+        ));
+    }
+    let user = match current_user(state, session).await {
+        Ok(user) => user,
+        Err(err) => return Err(err.error_response()),
+    };
+    if !user.role.can_manage_apps() {
+        return Err(reject_confirm(
+            session,
+            req,
+            name,
+            "Your role does not allow managing app domains.",
+        ));
+    }
+    let (_snapshot, app) = match state.snapshot.resolve_app(name).await {
+        Ok(resolved) => resolved,
+        Err(_) => {
+            return Err(reject_confirm(
+                session,
+                req,
+                name,
+                &format!("App '{name}' was not found — it may have been deleted."),
+            ));
+        }
+    };
+    match parse_domain_list(raw) {
+        Ok(domains) if !domains.is_empty() => Ok((app, domains)),
+        Ok(_) => Err(reject_confirm(
+            session,
+            req,
+            name,
+            "Enter at least one domain.",
+        )),
+        Err(err) => Err(reject_confirm(
+            session,
+            req,
+            name,
+            &format!("Invalid domain: {err}"),
+        )),
+    }
 }
 
 async fn mutate(

@@ -97,14 +97,51 @@ pub fn is_valid_image_ref(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '@'))
 }
 
-/// An archive URL for `git:from-archive`: http(s), single-line, quote-free.
+/// An archive URL for `git:from-archive`: https only (the dokku host fetches
+/// it, so cleartext http would expose the archive and any URL credentials),
+/// single-line, quote-free.
 pub fn is_valid_archive_url(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 2048
         && !value
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '\'' | '"' | '`'))
-        && (value.starts_with("https://") || value.starts_with("http://"))
+        && value.starts_with("https://")
+}
+
+/// True when an image ref is a moving target: untagged (implies `:latest`) or
+/// explicitly tagged `latest`. Digest-pinned refs (`…@sha256:…`) are immutable.
+pub fn image_ref_is_mutable(value: &str) -> bool {
+    if value.contains("@sha256:") {
+        return false;
+    }
+    // A ':' after the last '/' is a tag; one before it is a registry port.
+    let name = value.rsplit('/').next().unwrap_or(value);
+    match name.rsplit_once(':') {
+        Some((_, tag)) => tag.eq_ignore_ascii_case("latest"),
+        None => true,
+    }
+}
+
+/// True when a URL carries userinfo credentials (`https://user:token@host/…`).
+pub fn has_url_credentials(value: &str) -> bool {
+    value
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('@'))
+        .is_some_and(|(userinfo, _)| userinfo.contains(':'))
+}
+
+/// Display form of a URL/remote with any userinfo masked. The stored value
+/// keeps the credentials; only rendered copies (option labels, command
+/// previews) go through this.
+pub fn mask_url_credentials(value: &str) -> String {
+    match value.split_once("://") {
+        Some((scheme, rest)) => match rest.split_once('@') {
+            Some((_, after)) => format!("{scheme}://***@{after}"),
+            None => value.to_owned(),
+        },
+        None => value.to_owned(),
+    }
 }
 
 /// Credentials embedded in a remote URL that must never surface in run logs.
@@ -194,21 +231,70 @@ mod tests {
     }
 
     #[test]
-    fn archive_urls_accept_http_and_https_only() {
+    fn archive_urls_accept_https_only() {
         for value in [
             "https://example.com/app.tar.gz",
-            "http://example.com/app.zip",
+            "https://example.com/app.zip",
+            "https://user:token@example.com/app.tar.gz",
         ] {
             assert!(is_valid_archive_url(value), "{value}");
         }
         for value in [
             "",
             "ftp://example.com/app.tar.gz",
+            "http://example.com/app.zip",
             "https://example.com/it's.tar.gz",
             "https://example.com/a b.tar.gz",
         ] {
             assert!(!is_valid_archive_url(value), "{value:?}");
         }
+    }
+
+    #[test]
+    fn image_refs_detect_mutable_tags() {
+        for value in [
+            "alpine",
+            "ghcr.io/org/app",
+            "ghcr.io/org/app:latest",
+            "app:LATEST",
+            // untagged refs pull :latest, even with a registry port
+            "registry.example.com:5000/team/app",
+            "registry.example.com:5000/team/app:latest",
+        ] {
+            assert!(image_ref_is_mutable(value), "{value}");
+        }
+        for value in [
+            "alpine:3.19",
+            "ghcr.io/org/app:v1.2.3",
+            "registry.example.com:5000/team/app:v1.2.3",
+            "app@sha256:abc123",
+            "ghcr.io/org/app:latest@sha256:abc123",
+        ] {
+            assert!(!image_ref_is_mutable(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn url_credentials_are_detected_and_masked() {
+        assert!(has_url_credentials(
+            "https://alice:tok3n@github.com/org/repo.git"
+        ));
+        assert!(!has_url_credentials("https://github.com/org/repo.git"));
+        assert!(!has_url_credentials("git@github.com:org/repo.git"));
+        assert!(!has_url_credentials("https://github.com/a@b/repo.git"));
+
+        assert_eq!(
+            mask_url_credentials("https://alice:tok3n@github.com/org/repo.git"),
+            "https://***@github.com/org/repo.git"
+        );
+        assert_eq!(
+            mask_url_credentials("https://github.com/org/repo.git"),
+            "https://github.com/org/repo.git"
+        );
+        assert_eq!(
+            mask_url_credentials("git@github.com:org/repo.git"),
+            "git@github.com:org/repo.git"
+        );
     }
 
     #[test]

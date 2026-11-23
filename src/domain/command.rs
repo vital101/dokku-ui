@@ -451,6 +451,12 @@ pub enum DokkuCommand {
     LetsencryptCronJob {
         add: bool,
     },
+    /// Server-wide auto-renew state. `letsencrypt:cron-job` has no status
+    /// flag on plugin 0.20.4, but `letsencrypt:report <app> --letsencrypt-autorenew`
+    /// prints `true`/`false` from the global `autorenew` marker file.
+    LetsencryptAutorenew {
+        app: AppName,
+    },
     LetsencryptSet {
         app: AppName,
         property: String,
@@ -1037,6 +1043,13 @@ impl DokkuCommand {
                 let flag = if *add { "--add" } else { "--remove" };
                 vec!["letsencrypt:cron-job".into(), flag.into()]
             }
+            DokkuCommand::LetsencryptAutorenew { app } => {
+                vec![
+                    "letsencrypt:report".into(),
+                    app.as_str().into(),
+                    "--letsencrypt-autorenew".into(),
+                ]
+            }
             DokkuCommand::LetsencryptSet {
                 app,
                 property,
@@ -1251,6 +1264,7 @@ impl DokkuCommand {
             | DokkuCommand::LetsencryptRevoke { .. }
             | DokkuCommand::LetsencryptCleanup { .. }
             | DokkuCommand::LetsencryptCronJob { .. }
+            | DokkuCommand::LetsencryptAutorenew { .. }
             | DokkuCommand::LetsencryptSet { .. } => Requirement::Plugin {
                 name: "letsencrypt".to_owned(),
             },
@@ -1600,6 +1614,7 @@ mod tests {
             DokkuCommand::LetsencryptRevoke { app: app("myapp") },
             DokkuCommand::LetsencryptCleanup { app: app("myapp") },
             DokkuCommand::LetsencryptCronJob { add: true },
+            DokkuCommand::LetsencryptAutorenew { app: app("myapp") },
             DokkuCommand::LetsencryptSet {
                 app: app("myapp"),
                 property: "email".into(),
@@ -1645,6 +1660,10 @@ mod tests {
         assert_eq!(
             DokkuCommand::LetsencryptCronJob { add: false }.argv(),
             vec!["letsencrypt:cron-job", "--remove"]
+        );
+        assert_eq!(
+            DokkuCommand::LetsencryptAutorenew { app: app("myapp") }.argv(),
+            vec!["letsencrypt:report", "myapp", "--letsencrypt-autorenew"]
         );
         assert_eq!(
             DokkuCommand::LetsencryptSet {

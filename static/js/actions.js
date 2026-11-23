@@ -191,6 +191,37 @@
     }
   });
 
+  // "Deploy from *" source dropdowns: when a known-good source is selected,
+  // hide + disable the free-text input (disabled fields are not submitted, and
+  // the server prefers the select anyway); "Other…" reveals it. Server-side
+  // the select always wins, so this is purely cosmetic — without JS both
+  // controls stay visible and functional.
+  function syncSourceSelect(select) {
+    var input = document.getElementById(select.getAttribute("data-source-input"));
+    if (!input) return;
+    var wrap = input.closest("[data-source-input-wrap]") || input;
+    var isOther = select.value === "other" || !select.value;
+    wrap.classList.toggle("hidden", !isOther);
+    input.disabled = !isOther;
+  }
+
+  function initSourceSelects(root) {
+    (root || document).querySelectorAll("[data-source-select]").forEach(syncSourceSelect);
+  }
+
+  document.addEventListener("change", function (event) {
+    var select = event.target.closest("[data-source-select]");
+    if (select) syncSourceSelect(select);
+  });
+
+  document.addEventListener("htmx:afterSwap", function (event) {
+    initSourceSelects(event.detail.target);
+  });
+
+  document.addEventListener("DOMContentLoaded", function () {
+    initSourceSelects(document);
+  });
+
   // Copy-to-clipboard for readonly fields (push URL, deploy key). The field is
   // named by id in data-copy; the button briefly confirms.
   document.addEventListener("click", function (event) {

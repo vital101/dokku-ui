@@ -48,33 +48,31 @@
       <form hx-post="/apps/{{ name }}/tls/enable" hx-target="#modal-content" hx-swap="innerHTML"
             method="post" data-action-form class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="app-action rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium on-accent hover:bg-emerald-800">
+        <button type="submit" data-tooltip="Issue or renew a certificate for this app's domains via ACME."
+                class="app-action rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium on-accent hover:bg-emerald-800">
           Enable
         </button>
       </form>
       {% else %}
-      <form hx-post="/apps/{{ name }}/tls/disable" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
-          Disable
-        </button>
-      </form>
+      <a href="/apps/{{ name }}/tls/confirm/disable"
+         hx-get="/apps/{{ name }}/tls/partials/confirm/disable" hx-target="#modal-content" hx-swap="innerHTML"
+         data-tooltip="Turn off Let's Encrypt for this app and remove its installed certificate — the site falls back to plain HTTP."
+         class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
+        Disable
+      </a>
       {% endif %}
-      <form hx-post="/apps/{{ name }}/tls/revoke" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-red-300 hover:bg-slate-700">
-          Revoke
-        </button>
-      </form>
-      <form hx-post="/apps/{{ name }}/tls/cleanup" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
-          Cleanup
-        </button>
-      </form>
+      <a href="/apps/{{ name }}/tls/confirm/revoke"
+         hx-get="/apps/{{ name }}/tls/partials/confirm/revoke" hx-target="#modal-content" hx-swap="innerHTML"
+         data-tooltip="Revoke the certificate with Let's Encrypt — invalid for all visitors immediately — and remove it. Cannot be undone."
+         class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-red-300 hover:bg-slate-700">
+        Revoke
+      </a>
+      <a href="/apps/{{ name }}/tls/confirm/cleanup"
+         hx-get="/apps/{{ name }}/tls/partials/confirm/cleanup" hx-target="#modal-content" hx-swap="innerHTML"
+         data-tooltip="Delete stale certificate copies (old config hashes) for this app. The active certificate is kept."
+         class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
+        Cleanup
+      </a>
     </div>
     {% endif %}
     {% endif %}
@@ -116,7 +114,26 @@
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
       <div>
-        <h2 class="text-sm font-medium text-white">Server-wide auto-renew</h2>
+        <div class="flex items-center gap-3">
+          <h2 class="text-sm font-medium text-white">Server-wide auto-renew</h2>
+          {% if letsencrypt_available %}
+          {% if let Some(on) = autorenew %}
+          {% if on %}
+          <span class="inline-flex items-center gap-2 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-400">
+            Installed · runs @daily
+          </span>
+          {% else %}
+          <span class="inline-flex items-center gap-2 rounded-full bg-slate-700/40 px-3 py-1 text-xs font-medium text-slate-300">
+            Not installed
+          </span>
+          {% endif %}
+          {% else %}
+          <span class="inline-flex items-center gap-2 rounded-full bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-400">
+            State unknown
+          </span>
+          {% endif %}
+          {% endif %}
+        </div>
         {% if letsencrypt_available %}
         <p class="mt-1 text-sm text-slate-400">
           A cron job on the dokku host that periodically renews every app's
@@ -128,20 +145,34 @@
       </div>
       {% if letsencrypt_available && can_manage %}
       <div class="flex items-center gap-2">
+        {% if let Some(true) = autorenew %}
+        <a href="/apps/{{ name }}/tls/confirm/cron-remove"
+           hx-get="/apps/{{ name }}/tls/partials/confirm/cron-remove" hx-target="#modal-content" hx-swap="innerHTML"
+           data-tooltip="Stop auto-renewal for every app on this host; certificates will expire unless renewed manually."
+           data-tooltip-align="end"
+           class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-red-300 hover:bg-slate-700">
+          Remove cron job
+        </a>
+        {% else %}
         <form hx-post="/apps/{{ name }}/tls/cron-job/add" hx-target="#modal-content" hx-swap="innerHTML"
               method="post" data-action-form class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
+          <button type="submit" data-tooltip="Install a daily cron job on the host that auto-renews every app's certificate."
+                  data-tooltip-align="end"
+                  class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
             Add cron job
           </button>
         </form>
-        <form hx-post="/apps/{{ name }}/tls/cron-job/remove" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="inline">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
-            Remove cron job
-          </button>
-        </form>
+        {% if autorenew.is_none() %}
+        <a href="/apps/{{ name }}/tls/confirm/cron-remove"
+           hx-get="/apps/{{ name }}/tls/partials/confirm/cron-remove" hx-target="#modal-content" hx-swap="innerHTML"
+           data-tooltip="Stop auto-renewal for every app on this host; certificates will expire unless renewed manually."
+           data-tooltip-align="end"
+           class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-red-300 hover:bg-slate-700">
+          Remove cron job
+        </a>
+        {% endif %}
+        {% endif %}
       </div>
       {% endif %}
     </div>

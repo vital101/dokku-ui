@@ -15,6 +15,7 @@ use dokku_ui::dokku::{
 use dokku_ui::domain::command::DokkuCommand;
 use dokku_ui::settings::Settings;
 use dokku_ui::storage;
+use dokku_ui::storage::deploy_sources::SqliteDeploySources;
 use dokku_ui::storage::jobs::SqliteJobsRepo;
 use dokku_ui::storage::runs::SqliteRunsRepo;
 use dokku_ui::storage::users::{SqliteUsersRepo, UsersRepo};
@@ -44,6 +45,8 @@ async fn proxy_state(vars: &[(&str, &str)]) -> (AppState, tempfile::TempDir) {
         action_runs: Arc::new(SqliteRunsRepo::new(pool.clone())),
         jobs: Arc::new(SqliteJobsRepo::new(pool.clone())),
         webhooks: Arc::new(SqliteWebhooksRepo::new(pool.clone())),
+
+        deploy_sources: Arc::new(SqliteDeploySources::new(pool.clone())),
         capabilities: Arc::new(CapabilitiesStore::new(dokku.clone(), pool.clone())),
         image_tags: Arc::new(dokku_ui::images::ImageTagStore::disabled(
             dokku_ui::storage::image_tags::SqliteImageTagCache::new(pool.clone()),

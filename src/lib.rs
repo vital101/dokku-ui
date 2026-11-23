@@ -63,6 +63,9 @@ pub async fn run(settings: settings::Settings) -> io::Result<()> {
         dokku: client,
         snapshot,
         webhooks: Arc::new(storage::webhooks::SqliteWebhooksRepo::new(pool.clone())),
+        deploy_sources: Arc::new(storage::deploy_sources::SqliteDeploySources::new(
+            pool.clone(),
+        )),
         image_tags,
         service_image_config: Arc::new(
             storage::service_image_config::SqliteServiceImageConfig::new(pool),

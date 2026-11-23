@@ -252,6 +252,10 @@ pub struct ServiceInfo {
     /// Current `--config-options` value (empty when unset).
     #[serde(default)]
     pub config_options: String,
+    /// Current `--shm-size` value; only populated when the plugin's info
+    /// report prints a `Shm size:` line (the installed generation does not).
+    #[serde(default)]
+    pub shm_size: String,
     #[serde(default)]
     pub initial_network: String,
     #[serde(default)]
@@ -273,6 +277,7 @@ impl std::fmt::Debug for ServiceInfo {
             .field("linked_apps", &self.linked_apps)
             .field("dsn", &self.masked_dsn())
             .field("config_options", &self.config_options)
+            .field("shm_size", &self.shm_size)
             .field("initial_network", &self.initial_network)
             .field("post_create_network", &self.post_create_network)
             .field("post_start_network", &self.post_start_network)
@@ -293,6 +298,7 @@ impl ServiceInfo {
             linked_apps: Vec::new(),
             dsn: None,
             config_options: String::new(),
+            shm_size: String::new(),
             initial_network: String::new(),
             post_create_network: String::new(),
             post_start_network: String::new(),

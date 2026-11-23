@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} — Dokku UI{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+
+{% block content %}
+<div class="max-w-lg">
+  <div class="rounded-lg border border-red-800 bg-slate-900/50 p-6">
+    <h2 class="text-base font-medium text-white">{{ title }}</h2>
+    <p class="mt-2 text-sm text-slate-400">{{ body }}</p>
+
+    <form method="post" action="{{ post_url }}" class="mt-6">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="flex gap-3">
+        <button type="submit"
+                class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium on-accent hover:bg-red-700">
+          {{ button }}
+        </button>
+        <a href="/apps/{{ name }}/tls"
+           class="rounded-md border border-slate-700 px-4 py-3 text-sm font-medium text-slate-300 hover:bg-slate-800">
+          Cancel
+        </a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

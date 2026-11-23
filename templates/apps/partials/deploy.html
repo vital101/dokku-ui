@@ -1,4 +1,26 @@
 <div class="space-y-6">
+  {% if can_manage %}
+  {% if let Some(checked) = unhealthy %}
+  <div class="rounded-lg border border-red-500/40 bg-red-500/10 p-6">
+    <h2 class="text-sm font-medium text-red-300">Last deploy did not come up healthy</h2>
+    <p class="mt-1 text-xs text-red-200/80">
+      The post-deploy check ({{ checked }}) found no running processes for this app.
+      Check the run log and the Logs tab, or roll back to the previous known-good source.
+    </p>
+    {% if let Some(label) = rollback %}
+    <form hx-post="/apps/{{ name }}/deploy/rollback" hx-target="#modal-content" hx-swap="innerHTML"
+          method="post" data-action-form class="mt-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit"
+              class="app-action rounded-md bg-red-700 px-4 py-2 text-sm font-medium on-accent hover:bg-red-800">
+        Roll back to {{ label }}
+      </button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
+
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
       <h2 class="text-sm font-medium text-white">Push to deploy</h2>
@@ -97,28 +119,38 @@
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <h2 class="text-sm font-medium text-white">Deploy from git</h2>
     <p class="mt-1 text-xs text-slate-400">
-      Clone or fetch a repository into the app and optionally build it.
+      Clone or fetch a repository into the app and optionally build it. Known
+      repositories are pre-selected; choose “Other…” for a new one.
     </p>
     <form hx-post="/apps/{{ name }}/deploy/sync" hx-target="#modal-content" hx-swap="innerHTML"
           method="post" data-action-form class="mt-4 grid gap-4 lg:grid-cols-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="lg:col-span-2">
-        <label for="sync-repo" class="mb-1 block text-sm text-slate-400">Repository</label>
-        <input id="sync-repo" type="text" name="repo" required placeholder="https://github.com/org/repo.git"
-               class="field font-mono">
+        <label for="sync-source" class="mb-1 block text-sm text-slate-400">Repository</label>
+        <select id="sync-source" name="repo_source" class="field"
+                data-source-select data-source-input="sync-repo">
+          {% for option in repo_options %}
+          <option value="{{ option.token }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+          <option value="other"{% if repo_options.is_empty() %} selected{% endif %}>Other…</option>
+        </select>
+        <div data-source-input-wrap class="mt-2">
+          <input id="sync-repo" type="text" name="repo" placeholder="https://github.com/org/repo.git"
+                 class="field font-mono">
+        </div>
       </div>
       <div>
         <label for="sync-ref" class="mb-1 block text-sm text-slate-400">Branch or ref</label>
-        <input id="sync-ref" type="text" name="git_ref" placeholder="default branch"
+        <input id="sync-ref" type="text" name="git_ref" value="{{ default_ref }}" placeholder="default branch"
                class="field font-mono">
       </div>
       <div>
         <label for="sync-mode" class="mb-1 block text-sm text-slate-400">Build</label>
         <select id="sync-mode" name="build_mode"
                 class="field">
-          <option value="build-if-changes" selected>If changes</option>
-          <option value="build">Always</option>
-          <option value="no-build">Never</option>
+          <option value="build-if-changes"{% if default_build_mode == "build-if-changes" %} selected{% endif %}>If changes</option>
+          <option value="build"{% if default_build_mode == "build" %} selected{% endif %}>Always</option>
+          <option value="no-build"{% if default_build_mode == "no-build" %} selected{% endif %}>Never</option>
         </select>
       </div>
       <div class="lg:col-span-4">
@@ -136,18 +168,26 @@
     <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
       <h2 class="text-sm font-medium text-white">Deploy from image</h2>
       <p class="mt-1 text-xs text-slate-400">
-        Replace the app's code with a docker image.
+        Replace the app's code with a docker image — no build runs. Mutable
+        tags (latest or untagged) ask for an extra confirmation.
       </p>
       <form hx-post="/apps/{{ name }}/deploy/from-image" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="mt-4 flex items-end gap-2">
+            method="post" data-action-form class="mt-4">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <div class="flex-1">
-          <label for="from-image" class="mb-1 block text-sm text-slate-400">Image</label>
-          <input id="from-image" type="text" name="image" required placeholder="ghcr.io/org/app:tag"
+        <label for="image-source" class="mb-1 block text-sm text-slate-400">Image</label>
+        <select id="image-source" name="image_source" class="field"
+                data-source-select data-source-input="from-image">
+          {% for option in image_options %}
+          <option value="{{ option.token }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+          <option value="other"{% if image_options.is_empty() %} selected{% endif %}>Other…</option>
+        </select>
+        <div data-source-input-wrap class="mt-2">
+          <input id="from-image" type="text" name="image" placeholder="ghcr.io/org/app:tag"
                  class="field font-mono">
         </div>
         <button type="submit"
-                class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
+                class="app-action mt-4 rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
           Deploy
         </button>
       </form>
@@ -155,18 +195,26 @@
     <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
       <h2 class="text-sm font-medium text-white">Deploy from archive</h2>
       <p class="mt-1 text-xs text-slate-400">
-        Replace the app's code with a tar, tar.gz, or zip archive.
+        Replace the app's code with a tar, tar.gz, or zip archive — no build
+        runs. https URLs only.
       </p>
       <form hx-post="/apps/{{ name }}/deploy/from-archive" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="mt-4 flex items-end gap-2">
+            method="post" data-action-form class="mt-4">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <div class="flex-1">
-          <label for="from-archive" class="mb-1 block text-sm text-slate-400">Archive URL</label>
-          <input id="from-archive" type="text" name="archive_url" required placeholder="https://example.com/app.tar.gz"
+        <label for="archive-source" class="mb-1 block text-sm text-slate-400">Archive URL</label>
+        <select id="archive-source" name="archive_source" class="field"
+                data-source-select data-source-input="from-archive">
+          {% for option in archive_options %}
+          <option value="{{ option.token }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+          <option value="other"{% if archive_options.is_empty() %} selected{% endif %}>Other…</option>
+        </select>
+        <div data-source-input-wrap class="mt-2">
+          <input id="from-archive" type="text" name="archive_url" placeholder="https://example.com/app.tar.gz"
                  class="field font-mono">
         </div>
         <button type="submit"
-                class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
+                class="app-action mt-4 rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
           Deploy
         </button>
       </form>

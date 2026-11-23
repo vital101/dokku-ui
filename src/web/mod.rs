@@ -295,6 +295,10 @@ pub fn build_app(
             "/apps/{name}/deploy/from-archive",
             web::post().to(deploy::from_archive),
         )
+        .route(
+            "/apps/{name}/deploy/rollback",
+            web::post().to(deploy::rollback),
+        )
         .route("/apps/{name}/webhooks", web::post().to(webhooks::save))
         .route(
             "/apps/{name}/webhooks/remove",
@@ -320,6 +324,14 @@ pub fn build_app(
             web::post().to(tls::cron_job_remove),
         )
         .route("/apps/{name}/tls/set", web::post().to(tls::set))
+        .route(
+            "/apps/{name}/tls/partials/confirm/{action}",
+            web::get().to(tls::confirm_modal),
+        )
+        .service(
+            web::resource("/apps/{name}/tls/confirm/{action}")
+                .route(web::get().to(tls::confirm_page)),
+        )
         .route("/apps/{name}/cron", web::get().to(cron::page))
         .route("/apps/{name}/partials/cron", web::get().to(cron::partial))
         .route("/apps/{name}/cron/run", web::post().to(cron::run))
@@ -343,7 +355,15 @@ pub fn build_app(
             "/apps/{name}/domains/remove",
             web::post().to(domains::remove),
         )
+        .route(
+            "/apps/{name}/domains/remove/confirm",
+            web::post().to(domains::remove_confirm),
+        )
         .route("/apps/{name}/domains/set", web::post().to(domains::set))
+        .route(
+            "/apps/{name}/domains/set/confirm",
+            web::post().to(domains::set_confirm),
+        )
         .route("/apps/{name}/ports", web::get().to(ports::page))
         .route("/apps/{name}/partials/ports", web::get().to(ports::partial))
         .route("/apps/{name}/ports/add", web::post().to(ports::add))

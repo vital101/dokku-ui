@@ -5,7 +5,8 @@ use crate::domain::email::Email;
 pub enum LetsencryptAction {
     /// Issue or renew a certificate.
     Enable,
-    /// Stop managing TLS for the app (keeps the certificate).
+    /// Stop managing TLS for the app: removes the app's `letsencrypt/` cert
+    /// copies and the installed certificate (the site falls back to HTTP).
     Disable,
     /// Revoke the certificate with Let's Encrypt.
     Revoke,

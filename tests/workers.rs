@@ -572,3 +572,222 @@ async fn same_second_races_never_strand_a_job() {
         dokku_ui::storage::jobs::JobState::Done
     );
 }
+
+#[tokio::test]
+async fn verify_deploy_health_records_verdicts_and_never_false_alarms() {
+    use std::time::Duration;
+
+    use dokku_ui::dokku::verify_deploy_health;
+
+    // Running app -> healthy verdict.
+    let client = seeded_client().stub(
+        DokkuCommand::PsReport {
+            app: app_name("alpha"),
+        },
+        Ok(DokkuOutput::ok(
+            r#"{"deployed": "true", "running": "true", "processes": "1"}"#,
+        )),
+    );
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    verify_deploy_health(&state, "alpha".into(), Duration::ZERO, Duration::ZERO, 2).await;
+    let health = state
+        .deploy_sources
+        .health("alpha")
+        .await
+        .expect("health")
+        .expect("verdict written");
+    assert!(health.healthy);
+
+    // Not running -> unhealthy verdict.
+    let client = seeded_client().stub(
+        DokkuCommand::PsReport {
+            app: app_name("alpha"),
+        },
+        Ok(DokkuOutput::ok(
+            r#"{"deployed": "true", "running": "false", "processes": "0"}"#,
+        )),
+    );
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    verify_deploy_health(&state, "alpha".into(), Duration::ZERO, Duration::ZERO, 2).await;
+    let health = state
+        .deploy_sources
+        .health("alpha")
+        .await
+        .expect("health")
+        .expect("verdict written");
+    assert!(!health.healthy);
+
+    // ps:report unreadable -> no verdict at all (never false-alarm).
+    let client = MockClient::with_default(Err(DokkuError::Connect("ssh down".into())));
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    verify_deploy_health(&state, "alpha".into(), Duration::ZERO, Duration::ZERO, 2).await;
+    assert_eq!(
+        state.deploy_sources.health("alpha").await.expect("health"),
+        None
+    );
+
+    // attempts = 0 disables the check.
+    let client = seeded_client().stub(
+        DokkuCommand::PsReport {
+            app: app_name("alpha"),
+        },
+        Ok(DokkuOutput::ok(
+            r#"{"deployed": "true", "running": "true", "processes": "1"}"#,
+        )),
+    );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    verify_deploy_health(&state, "alpha".into(), Duration::ZERO, Duration::ZERO, 0).await;
+    assert_eq!(
+        state.deploy_sources.health("alpha").await.expect("health"),
+        None
+    );
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PsReport { .. })),
+        "no ps:report call when disabled"
+    );
+}
+
+/// Enqueues a `git.from-image` job the way the deploy handler does (including
+/// the attempt record), runs the immediate executor, and returns the run id.
+async fn enqueue_from_image(state: &AppState, image: &str, max_attempts: usize) -> String {
+    use dokku_ui::storage::deploy_sources::KIND_IMAGE;
+
+    state
+        .deploy_sources
+        .record("alpha", KIND_IMAGE, image, false)
+        .await
+        .expect("record attempt");
+    let run_id = state
+        .action_runs
+        .insert_with(&NewRun {
+            subject: "alpha".to_owned(),
+            operation: "git.from-image".to_owned(),
+            target_kind: TargetKind::App,
+            actor: Actor {
+                user_id: None,
+                email: None,
+            },
+            parent_run_id: None,
+        })
+        .await
+        .expect("run");
+    let job_id = state
+        .jobs
+        .enqueue(
+            &run_id,
+            &JobPayload {
+                plan: vec![JobSpec::GitFromImage {
+                    app: "alpha".to_owned(),
+                    image: image.to_owned(),
+                }],
+                completion: completion(),
+                redactions: Vec::new(),
+            },
+            max_attempts,
+        )
+        .await
+        .expect("job");
+    spawn_job_executor(state.clone(), job_id.clone(), job_id.clone());
+    run_id
+}
+
+fn fast_health_settings() -> dokku_ui::settings::Settings {
+    dokku_ui::settings::Settings::from_map(&std::collections::HashMap::from([
+        ("DEPLOY_HEALTH_SETTLE_SECS".to_owned(), "0".to_owned()),
+        ("DEPLOY_HEALTH_INTERVAL_SECS".to_owned(), "0".to_owned()),
+        ("DEPLOY_HEALTH_ATTEMPTS".to_owned(), "1".to_owned()),
+    ]))
+    .expect("settings")
+}
+
+#[tokio::test]
+async fn executor_marks_source_ok_and_records_unhealthy_verdict_after_from_image() {
+    use dokku_ui::storage::deploy_sources::KIND_IMAGE;
+
+    let client = seeded_client()
+        .stub(
+            DokkuCommand::GitFromImage {
+                app: app_name("alpha"),
+                image: "ghcr.io/org/app:v9".into(),
+            },
+            Ok(DokkuOutput::ok("-----> deployed\n")),
+        )
+        .stub(
+            DokkuCommand::PsReport {
+                app: app_name("alpha"),
+            },
+            Ok(DokkuOutput::ok(
+                r#"{"deployed": "true", "running": "false", "processes": "0"}"#,
+            )),
+        );
+    let (state, _client, _dir) =
+        common::test_state_with_settings_and_shared_client(client, fast_health_settings()).await;
+
+    let run_id = enqueue_from_image(&state, "ghcr.io/org/app:v9", 3).await;
+    let outcome = wait_for_outcome(&state, &run_id).await;
+    assert!(outcome.ok, "{outcome:?}");
+
+    let sources = state
+        .deploy_sources
+        .list("alpha", KIND_IMAGE)
+        .await
+        .expect("sources");
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.value == "ghcr.io/org/app:v9" && source.last_ok),
+        "successful deploy marked the source ok: {sources:?}"
+    );
+
+    // The spawned health check polls ps:report (stubbed not-running) and
+    // records the unhealthy verdict.
+    let mut health = None;
+    for _ in 0..200 {
+        health = state.deploy_sources.health("alpha").await.expect("health");
+        if health.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(
+        health.as_ref().is_some_and(|health| !health.healthy),
+        "unhealthy verdict recorded: {health:?}"
+    );
+}
+
+#[tokio::test]
+async fn executor_marks_source_failed_when_the_deploy_command_fails() {
+    use dokku_ui::storage::deploy_sources::KIND_IMAGE;
+
+    let client = seeded_client().stub(
+        DokkuCommand::GitFromImage {
+            app: app_name("alpha"),
+            image: "ghcr.io/org/app:bad".into(),
+        },
+        Err(DokkuError::Exit {
+            code: 1,
+            stderr: "pull failed".into(),
+        }),
+    );
+    let (state, _client, _dir) =
+        common::test_state_with_settings_and_shared_client(client, fast_health_settings()).await;
+
+    let run_id = enqueue_from_image(&state, "ghcr.io/org/app:bad", 1).await;
+    let outcome = wait_for_outcome(&state, &run_id).await;
+    assert!(!outcome.ok, "{outcome:?}");
+
+    let sources = state
+        .deploy_sources
+        .list("alpha", KIND_IMAGE)
+        .await
+        .expect("sources");
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.value == "ghcr.io/org/app:bad" && !source.last_ok),
+        "failed deploy marked the source not-ok: {sources:?}"
+    );
+}

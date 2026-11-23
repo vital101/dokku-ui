@@ -126,7 +126,7 @@ webhooks, multi-server, reverse-proxy auth, operating).
 |---|---|---|---|
 | Let's Encrypt (email, staging/prod, status/expiry, disable) | ✅ | ✅ | Status/expiry, enable/disable/revoke/cleanup, server-wide auto-renew, and `letsencrypt:set` email/staging on the TLS tab |
 | Manual certificate upload / activate | ❌ | ✅ | Deferred: PEM cannot survive the SSH argv re-split; design note in `PLAN.md` §20 covers a stdin-tarball client capability |
-| Server-wide auto-renew cron toggle | ✅ | ✅ | `letsencrypt:cron-job --add/--remove`; no status query on plugin 0.20.4, so the card is action-only |
+| Server-wide auto-renew cron toggle | ✅ | ✅ | `letsencrypt:cron-job --add/--remove`; state probed via `letsencrypt:report <app> --letsencrypt-autorenew` (reads the global `autorenew` marker), card shows Installed/Not installed/Unknown |
 | k3s cert-manager integration | ❌ | ✅ | Environment-specific; divergent unless host runs k3s |
 | Proxy/port management (`ports:add/set/remove/report`, proxy status) | ✅ | ✅ | Ports tab with `ports:report/add/set/remove/clear` + read-only `proxy:report` status; native commands on 0.38.4 (source-verified), no companion helper needed |
 | Live log tail + pause/follow | ✅ | ✅ | Pro uses WebSocket; our SSE streams over SSH |

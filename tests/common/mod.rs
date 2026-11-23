@@ -17,6 +17,7 @@ use dokku_ui::domain::Password;
 use dokku_ui::images::{ImageTagError, ImageTagSource, ImageTagStore};
 use dokku_ui::settings::Settings;
 use dokku_ui::storage;
+use dokku_ui::storage::deploy_sources::SqliteDeploySources;
 use dokku_ui::storage::image_tags::SqliteImageTagCache;
 use dokku_ui::storage::jobs::SqliteJobsRepo;
 use dokku_ui::storage::runs::SqliteRunsRepo;
@@ -87,10 +88,19 @@ pub async fn test_state_with_client(client: MockClient) -> (AppState, tempfile::
 pub async fn test_state_with_shared_client(
     client: MockClient,
 ) -> (AppState, Arc<MockClient>, tempfile::TempDir) {
+    let settings = Settings::from_map(&HashMap::new()).expect("default settings");
+    test_state_with_settings_and_shared_client(client, settings).await
+}
+
+/// Same as [`test_state_with_shared_client`] but with explicit settings, for
+/// tests that exercise timing knobs (e.g. the post-deploy health check).
+pub async fn test_state_with_settings_and_shared_client(
+    client: MockClient,
+    settings: Settings,
+) -> (AppState, Arc<MockClient>, tempfile::TempDir) {
     let dir = tempfile::TempDir::new().expect("temp dir");
     let database_url = format!("sqlite://{}/test.db", dir.path().display());
     let pool = storage::connect(&database_url).await.expect("connect db");
-    let settings = Settings::from_map(&HashMap::new()).expect("default settings");
     let client_arc = Arc::new(client);
     let dokku: Arc<dyn DokkuClient> = client_arc.clone();
     let snapshot = Arc::new(SnapshotStore::with_resolver(
@@ -103,6 +113,7 @@ pub async fn test_state_with_shared_client(
             action_runs: Arc::new(SqliteRunsRepo::new(pool.clone())),
             jobs: Arc::new(SqliteJobsRepo::new(pool.clone())),
             webhooks: Arc::new(SqliteWebhooksRepo::new(pool.clone())),
+            deploy_sources: Arc::new(SqliteDeploySources::new(pool.clone())),
             capabilities: Arc::new(CapabilitiesStore::new(dokku.clone(), pool.clone())),
             image_tags: disabled_image_tags(&pool),
             service_image_config: Arc::new(SqliteServiceImageConfig::new(pool.clone())),
@@ -162,6 +173,7 @@ pub async fn states_over_shared_db(
             action_runs: Arc::new(SqliteRunsRepo::new(pool.clone())),
             jobs: Arc::new(SqliteJobsRepo::new(pool.clone())),
             webhooks: Arc::new(SqliteWebhooksRepo::new(pool.clone())),
+            deploy_sources: Arc::new(SqliteDeploySources::new(pool.clone())),
             capabilities: Arc::new(CapabilitiesStore::new(client.clone(), pool.clone())),
             image_tags: disabled_image_tags(&pool),
             service_image_config: Arc::new(SqliteServiceImageConfig::new(pool.clone())),

@@ -10,9 +10,12 @@ use common::{
     test_state_with_shared_client,
 };
 
+use dokku_ui::auth::password::hash_password;
+use dokku_ui::auth::rbac::Role;
 use dokku_ui::dokku::{DokkuOutput, MockClient};
-use dokku_ui::domain::AppName;
 use dokku_ui::domain::command::DokkuCommand;
+use dokku_ui::domain::{AppName, Password};
+use dokku_ui::storage::users::{SqliteUsersRepo, UsersRepo};
 use dokku_ui::web::{AppState, build_app};
 
 const LETSENCRYPT_LIST: &str = include_str!("fixtures/letsencrypt_list.txt");
@@ -176,18 +179,258 @@ async fn tls_partial_renders_letsencrypt_and_cert_status() {
     assert!(body.contains("2027-01-01 11:30:37"), "expiry row: {body}");
     assert!(body.contains("Renews in"), "{body}");
     assert!(
-        body.contains(r#"hx-post="/apps/alpha/tls/disable""#),
-        "active app offers disable: {body}"
+        body.contains(r#"hx-get="/apps/alpha/tls/partials/confirm/disable""#),
+        "active app offers disable via confirm modal: {body}"
+    );
+    assert!(
+        body.contains(r#"hx-get="/apps/alpha/tls/partials/confirm/revoke""#),
+        "revoke goes through a confirm modal: {body}"
+    );
+    assert!(
+        body.contains(r#"hx-get="/apps/alpha/tls/partials/confirm/cleanup""#),
+        "cleanup goes through a confirm modal: {body}"
+    );
+    assert!(
+        body.contains(r#"data-tooltip="Turn off Let's Encrypt"#),
+        "disable explains itself on hover: {body}"
+    );
+    assert!(
+        body.contains(r#"data-tooltip="Delete stale certificate copies"#),
+        "cleanup explains itself on hover: {body}"
     );
     assert!(
         body.contains(r#"hx-post="/apps/alpha/tls/cron-job/add""#),
-        "server-wide cron card: {body}"
+        "server-wide cron card offers add when not installed: {body}"
+    );
+    assert!(
+        body.contains("Not installed"),
+        "autorenew state comes from the probe (mock default is false): {body}"
+    );
+    assert!(
+        !body.contains(r#"confirm/cron-remove"#),
+        "remove is hidden while the cron job is not installed: {body}"
     );
     assert!(
         body.contains("dokku.re-cycledair.com"),
         "certificate hostnames: {body}"
     );
     assert!(body.contains("Let's Encrypt"), "issuer shown: {body}");
+}
+
+#[tokio::test]
+async fn tls_partial_shows_installed_autorenew_state() {
+    let client = with_capabilities(seeded_app_client()).stub(
+        DokkuCommand::LetsencryptAutorenew {
+            app: app_name("alpha"),
+        },
+        Ok(DokkuOutput::ok("true\n")),
+    );
+    let (state, client, _dir) = harness(client).await;
+    state
+        .capabilities
+        .ensure_loaded()
+        .await
+        .expect("capabilities");
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/partials/tls")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+
+    assert!(body.contains("Installed"), "installed badge: {body}");
+    assert!(body.contains("@daily"), "schedule shown: {body}");
+    assert!(
+        body.contains(r#"hx-get="/apps/alpha/tls/partials/confirm/cron-remove""#),
+        "only the remove action is offered when installed: {body}"
+    );
+    assert!(
+        !body.contains(r#"cron-job/add"#),
+        "add is hidden when installed: {body}"
+    );
+    assert!(
+        client
+            .calls()
+            .contains(&DokkuCommand::LetsencryptAutorenew {
+                app: app_name("alpha"),
+            }),
+        "the probe ran against the host"
+    );
+}
+
+#[tokio::test]
+async fn tls_partial_marks_autorenew_unknown_when_probe_fails() {
+    let client = with_capabilities(seeded_app_client()).stub(
+        DokkuCommand::LetsencryptAutorenew {
+            app: app_name("alpha"),
+        },
+        Err(dokku_ui::dokku::DokkuError::Timeout { secs: 30 }),
+    );
+    let (state, _client, _dir) = harness(client).await;
+    state
+        .capabilities
+        .ensure_loaded()
+        .await
+        .expect("capabilities");
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/partials/tls")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+
+    assert!(body.contains("State unknown"), "unknown badge: {body}");
+    assert!(
+        body.contains(r#"hx-post="/apps/alpha/tls/cron-job/add""#)
+            && body.contains(r#"partials/confirm/cron-remove"#),
+        "both actions offered when the state is unknown: {body}"
+    );
+}
+
+#[tokio::test]
+async fn tls_confirm_screens_render_and_gate() {
+    let client = with_capabilities(seeded_app_client());
+    let (state, _client, _dir) = harness(client).await;
+    state
+        .capabilities
+        .ensure_loaded()
+        .await
+        .expect("capabilities");
+    // Kept so the viewer can be seeded after `build_app` consumes the state
+    // (setup is closed once any user exists, so it must run first).
+    let db = state.db.clone();
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    // htmx: the modal partial targets #modal-content and posts to the action.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/tls/partials/confirm/disable")
+            .insert_header(("HX-Request", "true"))
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("data-modal"), "modal root: {body}");
+    assert!(
+        body.contains("Disable Let&#39;s Encrypt for alpha?")
+            || body.contains("Disable Let's Encrypt for alpha?"),
+        "title: {body}"
+    );
+    assert!(
+        body.contains(r#"hx-post="/apps/alpha/tls/disable""#),
+        "modal posts to the real endpoint: {body}"
+    );
+    assert!(body.contains("Yes, disable"), "confirm button: {body}");
+
+    // no-JS: the full page renders a plain form to the same endpoint.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/tls/confirm/revoke")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(
+        body.contains(r#"action="/apps/alpha/tls/revoke""#),
+        "page form posts to revoke: {body}"
+    );
+    assert!(body.contains("Yes, revoke"), "{body}");
+
+    // unknown action: htmx gets an error fragment, no-JS gets a redirect.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/tls/partials/confirm/bogus")
+            .insert_header(("HX-Request", "true"))
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(get_body(resp).await.contains("Unknown action"));
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/tls/confirm/bogus")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&resp), "/apps/alpha/tls");
+
+    // viewers cannot open the confirm screens nor run the actions.
+    let hash = hash_password(&Password::new("correct-horse-battery").expect("valid password"))
+        .expect("hash");
+    SqliteUsersRepo::new(db)
+        .insert("viewer@example.com", &hash, Role::Viewer)
+        .await
+        .expect("insert viewer");
+    let viewer = common::login(&app, "viewer@example.com", "correct-horse-battery").await;
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/tls/partials/confirm/disable")
+            .insert_header(("HX-Request", "true"))
+            .cookie(viewer.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(
+        get_body(resp).await.contains("does not allow"),
+        "viewer is rejected at the confirm screen"
+    );
+
+    let csrf = shell_csrf(&app, &cookie).await;
+    // htmx requests get a 200 error fragment (htmx never swaps 4xx/5xx)…
+    let resp = test::call_service(
+        &app,
+        hx_form_request("/apps/alpha/tls/disable", format!("csrf_token={csrf}"))
+            .cookie(viewer.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(
+        get_body(resp).await.contains("do not have permission"),
+        "htmx denial is a 200 fragment"
+    );
+    // …while a plain POST gets the authoritative 403.
+    let resp = test::call_service(
+        &app,
+        form_request("/apps/alpha/tls/disable", format!("csrf_token={csrf}"))
+            .cookie(viewer)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::FORBIDDEN,
+        "the middleware 403 remains authoritative"
+    );
 }
 
 #[tokio::test]
@@ -228,10 +471,10 @@ async fn tls_partial_explains_a_missing_plugin() {
         "no enable form when the plugin is missing: {body}"
     );
     assert!(
-        client
-            .calls()
-            .iter()
-            .all(|call| !matches!(call, DokkuCommand::LetsencryptActive { .. })),
+        client.calls().iter().all(|call| !matches!(
+            call,
+            DokkuCommand::LetsencryptActive { .. } | DokkuCommand::LetsencryptAutorenew { .. }
+        )),
         "LE commands are not run when the plugin is missing"
     );
     assert!(
@@ -250,7 +493,19 @@ async fn hx_letsencrypt_actions_stream_with_audit() {
             Ok(DokkuOutput::ok("-----> Enabling letsencrypt\n")),
         )
         .stub(
+            DokkuCommand::LetsencryptDisable {
+                app: app_name("alpha"),
+            },
+            Ok(DokkuOutput::ok("")),
+        )
+        .stub(
             DokkuCommand::LetsencryptRevoke {
+                app: app_name("alpha"),
+            },
+            Ok(DokkuOutput::ok("")),
+        )
+        .stub(
+            DokkuCommand::LetsencryptCleanup {
                 app: app_name("alpha"),
             },
             Ok(DokkuOutput::ok("")),
@@ -265,7 +520,12 @@ async fn hx_letsencrypt_actions_stream_with_audit() {
     let cookie = complete_setup(&app).await;
     let csrf = shell_csrf(&app, &cookie).await;
 
-    for path in ["/apps/alpha/tls/enable", "/apps/alpha/tls/revoke"] {
+    for path in [
+        "/apps/alpha/tls/enable",
+        "/apps/alpha/tls/disable",
+        "/apps/alpha/tls/revoke",
+        "/apps/alpha/tls/cleanup",
+    ] {
         let resp = test::call_service(
             &app,
             hx_form_request(path, format!("csrf_token={csrf}"))

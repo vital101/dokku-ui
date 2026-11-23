@@ -2170,14 +2170,22 @@ async fn dsn_reveal_requires_reauth_then_shows_the_connection_string_no_store() 
 }
 
 fn service_info_stub() -> MockClient {
+    service_info_stub_with(REDIS_INFO)
+}
+
+fn service_info_stub_with(info_output: &str) -> MockClient {
     service_list_stub().stub(
         DokkuCommand::ServiceInfo {
             plugin: "redis".into(),
             service: "candid".into(),
         },
-        Ok(DokkuOutput::ok(REDIS_INFO)),
+        Ok(DokkuOutput::ok(info_output)),
     )
 }
+
+/// Same shape as the golden `redis_info.txt`, but with every optional
+/// upgrade-relevant line populated (config options, shm size, networks).
+const REDIS_INFO_FULL: &str = "=====> candid redis service information\n       Config options:       --shm-size 1g --maxmemory 256mb\n       Shm size:             1g\n       Initial network:      internal\n       Post create network:  net-a,net-b\n       Post start network:   net-c\n       Dsn:                  redis://:XXXXXX@dokku-redis-candid:6379\n       Exposed ports:        -\n       Status:               running\n       Version:              redis:7.2.4\n";
 
 async fn wait_for_service_upgrade(client: &Arc<MockClient>) {
     for _ in 0..200 {
@@ -2238,8 +2246,12 @@ async fn upgrade_card_masks_stored_env_and_lazy_loads_tags() {
         "the overview must not embed the stored secret: {body}"
     );
     assert!(
-        body.contains(r#"placeholder="Stored value hidden""#),
-        "env is masked: {body}"
+        body.contains(r#"placeholder="1 variable stored — hidden""#),
+        "env is masked with its size: {body}"
+    );
+    assert!(
+        body.contains("re-applies the stored value unchanged"),
+        "the masked state says what a blind submit does: {body}"
     );
     assert!(
         body.contains(r#"name="env_mode" value="stored""#),
@@ -2301,6 +2313,10 @@ async fn upgrade_card_without_stored_env_shows_the_cli_caution() {
     let body = get_body(resp).await;
     assert!(body.contains("Change image"), "{body}");
     assert!(
+        body.contains("No custom env is recorded for this service"),
+        "the unset env state is explicit: {body}"
+    );
+    assert!(
         body.contains("configured outside this UI"),
         "no row means CLI-created: {body}"
     );
@@ -2331,7 +2347,90 @@ async fn upgrade_card_with_a_ui_empty_env_shows_no_caution() {
     .await;
     let body = get_body(resp).await;
     assert!(!body.contains("configured outside this UI"), "{body}");
-    assert!(!body.contains("Stored value hidden"), "{body}");
+    assert!(!body.contains("stored — hidden"), "{body}");
+    assert!(
+        body.contains("Recorded as empty by this UI"),
+        "the UI-empty state is explicit: {body}"
+    );
+}
+
+#[tokio::test]
+async fn upgrade_card_with_unset_options_says_so_per_field() {
+    let (state, _client, _dir) = test_state_with_shared_client(service_info_stub()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/services/redis/candid/partials/overview")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(
+        body.contains("None are currently set"),
+        "config options state is explicit: {body}"
+    );
+    assert!(
+        body.contains("Not reported by the plugin"),
+        "shm size state is explicit: {body}"
+    );
+    assert_eq!(
+        body.matches("Not set — blank keeps the current setting")
+            .count(),
+        3,
+        "each network states its unset state: {body}"
+    );
+    assert!(
+        body.contains(r#"name="shm_size" value="" placeholder="blank keeps""#),
+        "the shm placeholder no longer implies a default: {body}"
+    );
+}
+
+#[tokio::test]
+async fn upgrade_card_prefills_reported_options_shm_and_networks() {
+    let (state, _client, _dir) =
+        test_state_with_shared_client(service_info_stub_with(REDIS_INFO_FULL)).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/services/redis/candid/partials/overview")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(
+        body.contains(r#"name="config_options" value="--shm-size 1g --maxmemory 256mb""#),
+        "config options are pre-filled: {body}"
+    );
+    assert!(
+        body.contains(r#"name="shm_size" value="1g""#),
+        "shm size is pre-filled when reported: {body}"
+    );
+    assert!(
+        body.contains(r#"name="initial_network" value="internal""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"name="post_create_network" value="net-a,net-b""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"name="post_start_network" value="net-c""#),
+        "{body}"
+    );
+    assert!(
+        !body.contains("None are currently set")
+            && !body.contains("Not reported by the plugin")
+            && !body.contains("Not set — blank keeps the current setting"),
+        "populated fields carry no unset hints: {body}"
+    );
 }
 
 #[tokio::test]

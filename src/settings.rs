@@ -42,6 +42,13 @@ pub struct Settings {
     /// Maximum lifetime of a viewer-driven live-log tail; `0` disables the
     /// cap (the SSE heartbeat still runs).
     pub log_stream_max_secs: u64,
+    /// Settle delay before the post-deploy health check starts polling
+    /// `ps:report` (a fresh deploy may still be starting its processes).
+    pub deploy_health_settle_secs: u64,
+    /// Interval between post-deploy health-check polls.
+    pub deploy_health_interval_secs: u64,
+    /// Number of post-deploy health-check polls; `0` disables the check.
+    pub deploy_health_attempts: u64,
 }
 
 impl Settings {
@@ -181,6 +188,24 @@ impl Settings {
                 .map_err(|_| SettingsError::InvalidLogStreamMax(raw.clone()))?,
             None => 3_600,
         };
+        let deploy_health_settle_secs = match vars.get("DEPLOY_HEALTH_SETTLE_SECS") {
+            Some(raw) => raw
+                .parse::<u64>()
+                .map_err(|_| SettingsError::InvalidDeployHealthSettle(raw.clone()))?,
+            None => 10,
+        };
+        let deploy_health_interval_secs = match vars.get("DEPLOY_HEALTH_INTERVAL_SECS") {
+            Some(raw) => raw
+                .parse::<u64>()
+                .map_err(|_| SettingsError::InvalidDeployHealthInterval(raw.clone()))?,
+            None => 5,
+        };
+        let deploy_health_attempts = match vars.get("DEPLOY_HEALTH_ATTEMPTS") {
+            Some(raw) => raw
+                .parse::<u64>()
+                .map_err(|_| SettingsError::InvalidDeployHealthAttempts(raw.clone()))?,
+            None => 6,
+        };
         Ok(Self {
             port,
             database_url,
@@ -205,6 +230,9 @@ impl Settings {
             proxy_auth_default_role,
             image_tags_ttl_secs,
             log_stream_max_secs,
+            deploy_health_settle_secs,
+            deploy_health_interval_secs,
+            deploy_health_attempts,
         })
     }
 }
@@ -243,6 +271,12 @@ pub enum SettingsError {
     InvalidMetricsTtl(String),
     #[error("LOG_STREAM_MAX_SECS must be a valid u64, got `{0}`")]
     InvalidLogStreamMax(String),
+    #[error("DEPLOY_HEALTH_SETTLE_SECS must be a valid u64, got `{0}`")]
+    InvalidDeployHealthSettle(String),
+    #[error("DEPLOY_HEALTH_INTERVAL_SECS must be a valid u64, got `{0}`")]
+    InvalidDeployHealthInterval(String),
+    #[error("DEPLOY_HEALTH_ATTEMPTS must be a valid u64, got `{0}`")]
+    InvalidDeployHealthAttempts(String),
 }
 
 #[cfg(test)]
@@ -294,6 +328,9 @@ mod tests {
         assert!(!settings.proxy_auth_enabled());
         assert_eq!(settings.image_tags_ttl_secs, 21_600);
         assert_eq!(settings.log_stream_max_secs, 3_600);
+        assert_eq!(settings.deploy_health_settle_secs, 10);
+        assert_eq!(settings.deploy_health_interval_secs, 5);
+        assert_eq!(settings.deploy_health_attempts, 6);
     }
 
     #[test]
@@ -331,6 +368,9 @@ mod tests {
             ("METRICS_DU_EVERY_SECS", "1800"),
             ("METRICS_TTL_SECS", "86400"),
             ("LOG_STREAM_MAX_SECS", "120"),
+            ("DEPLOY_HEALTH_SETTLE_SECS", "1"),
+            ("DEPLOY_HEALTH_INTERVAL_SECS", "2"),
+            ("DEPLOY_HEALTH_ATTEMPTS", "3"),
         ]))
         .expect("settings");
         assert_eq!(settings.dokku_host, "dokku.example.com");
@@ -364,6 +404,9 @@ mod tests {
         assert_eq!(settings.metrics_du_every_secs, 1_800);
         assert_eq!(settings.metrics_ttl_secs, 86_400);
         assert_eq!(settings.log_stream_max_secs, 120);
+        assert_eq!(settings.deploy_health_settle_secs, 1);
+        assert_eq!(settings.deploy_health_interval_secs, 2);
+        assert_eq!(settings.deploy_health_attempts, 3);
     }
 
     #[test]
@@ -446,6 +489,26 @@ mod tests {
         let settings =
             Settings::from_map(&map(&[("LOG_STREAM_MAX_SECS", "0")])).expect("disabled cap");
         assert_eq!(settings.log_stream_max_secs, 0);
+    }
+
+    #[test]
+    fn accepts_zero_deploy_health_attempts_to_disable_the_check() {
+        let settings =
+            Settings::from_map(&map(&[("DEPLOY_HEALTH_ATTEMPTS", "0")])).expect("disabled check");
+        assert_eq!(settings.deploy_health_attempts, 0);
+    }
+
+    #[test]
+    fn rejects_invalid_deploy_health_settings() {
+        let err = Settings::from_map(&map(&[("DEPLOY_HEALTH_SETTLE_SECS", "soon")]))
+            .expect_err("invalid settle");
+        assert!(matches!(err, SettingsError::InvalidDeployHealthSettle(_)));
+        let err = Settings::from_map(&map(&[("DEPLOY_HEALTH_INTERVAL_SECS", "soon")]))
+            .expect_err("invalid interval");
+        assert!(matches!(err, SettingsError::InvalidDeployHealthInterval(_)));
+        let err = Settings::from_map(&map(&[("DEPLOY_HEALTH_ATTEMPTS", "soon")]))
+            .expect_err("invalid attempts");
+        assert!(matches!(err, SettingsError::InvalidDeployHealthAttempts(_)));
     }
 
     #[test]

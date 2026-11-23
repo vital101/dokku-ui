@@ -123,6 +123,46 @@
   }
 }
 
+/* Hover help on action buttons: a pure-CSS tooltip bubble. The CSP forbids
+   inline styles, so the text travels in the data-tooltip attribute. Colors
+   come from the slate CSS variables so the bubble stays readable in the
+   light theme too. */
+[data-tooltip] {
+  position: relative;
+}
+[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  width: max-content;
+  max-width: 18rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.375rem;
+  border: 1px solid var(--color-slate-700);
+  background-color: var(--color-slate-800);
+  color: var(--color-slate-100);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease-in-out;
+}
+[data-tooltip]:hover::after,
+[data-tooltip]:focus-visible::after {
+  opacity: 1;
+}
+/* Right-edge anchored variant for buttons near a card's right edge. */
+[data-tooltip-align="end"]::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
 [data-run-outcome][data-state="ok"] {
   background: rgb(16 185 129 / 0.1);
   border-color: rgb(16 185 129 / 0.3);

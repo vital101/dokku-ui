@@ -1,5 +1,5 @@
 use actix_session::Session;
-use actix_web::{HttpRequest, HttpResponse, web};
+use actix_web::{HttpRequest, HttpResponse, ResponseError, web};
 use askama::Template;
 use serde::Deserialize;
 
@@ -8,7 +8,10 @@ use crate::domain::AppName;
 use crate::domain::capabilities::Support;
 use crate::domain::command::DokkuCommand;
 use crate::domain::job::JobSpec;
-use crate::domain::parse::{parse_certs_report, parse_letsencrypt_active, parse_letsencrypt_list};
+use crate::domain::parse::{
+    parse_certs_report, parse_letsencrypt_active, parse_letsencrypt_autorenew,
+    parse_letsencrypt_list,
+};
 use crate::domain::tls::{LetsencryptAction, is_valid_letsencrypt_email};
 use crate::domain::types::{LetsencryptEntry, SslReport};
 use crate::error::AppError;
@@ -41,9 +44,34 @@ struct TlsPartial<'a> {
     letsencrypt_label: String,
     active: bool,
     entry: Option<LetsencryptEntry>,
+    /// Server-wide auto-renew state; `None` when the probe failed.
+    autorenew: Option<bool>,
     ssl: Option<SslReport>,
     updated: String,
     can_manage: bool,
+}
+
+#[derive(Template)]
+#[template(path = "apps/partials/tls_confirm_modal.html")]
+struct TlsConfirmModal<'a> {
+    csrf_token: &'a str,
+    title: String,
+    body: String,
+    button: String,
+    post_url: String,
+}
+
+#[derive(Template)]
+#[template(path = "apps/tls_confirm.html")]
+struct TlsConfirmPage<'a> {
+    email: &'a str,
+    csrf_token: &'a str,
+    flash: Option<&'a FlashMessage>,
+    name: &'a str,
+    title: String,
+    body: String,
+    button: String,
+    post_url: String,
 }
 
 fn partial_url(name: &str) -> String {
@@ -136,6 +164,20 @@ pub async fn partial(
         (false, None)
     };
 
+    // `letsencrypt:cron-job` has no status flag on plugin 0.20.4; the report
+    // flag reads the global autorenew marker file instead. A failed probe
+    // degrades to `None` ("unknown") rather than failing the whole partial.
+    let autorenew = if available {
+        state
+            .dokku
+            .exec(&DokkuCommand::LetsencryptAutorenew { app: app.clone() })
+            .await
+            .ok()
+            .map(|output| parse_letsencrypt_autorenew(&output.stdout))
+    } else {
+        None
+    };
+
     let csrf_token = ensure_csrf(&session).await?;
     render(&TlsPartial {
         name: &name,
@@ -144,6 +186,7 @@ pub async fn partial(
         letsencrypt_label: support.label(),
         active,
         entry,
+        autorenew,
         ssl,
         updated: format_age(snapshot.age()),
         can_manage: user.role.can_manage_apps(),
@@ -386,6 +429,164 @@ async fn cron_job(
     .await?;
     set_flash(&session, FlashLevel::Success, queued);
     Ok(see_other(&format!("/apps/{name}/tls")))
+}
+
+/// Destructive/unadvised TLS actions that require confirmation before the
+/// POST runs. The confirm modal/page posts to the existing action endpoint,
+/// so the CSRF-protected handlers themselves are unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfirmAction {
+    Disable,
+    Revoke,
+    Cleanup,
+    CronRemove,
+}
+
+impl ConfirmAction {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "disable" => Some(Self::Disable),
+            "revoke" => Some(Self::Revoke),
+            "cleanup" => Some(Self::Cleanup),
+            "cron-remove" => Some(Self::CronRemove),
+            _ => None,
+        }
+    }
+
+    fn title(&self, name: &str) -> String {
+        match self {
+            Self::Disable => format!("Disable Let's Encrypt for {name}?"),
+            Self::Revoke => format!("Revoke the certificate for {name}?"),
+            Self::Cleanup => format!("Clean up certificates for {name}?"),
+            Self::CronRemove => "Remove the server-wide auto-renew cron job?".to_owned(),
+        }
+    }
+
+    fn body(&self, name: &str) -> String {
+        match self {
+            Self::Disable => format!(
+                "This stops Let's Encrypt for {name} and removes its installed certificate — \
+                 the site falls back to plain HTTP. Re-enable later to issue a fresh certificate."
+            ),
+            Self::Revoke => format!(
+                "The certificate for {name} is revoked with Let's Encrypt and becomes invalid \
+                 for all visitors immediately, then removed from the app. This cannot be undone."
+            ),
+            Self::Cleanup => format!(
+                "Stale certificate copies (old config hashes) under {name}'s letsencrypt \
+                 directory are deleted. The active certificate is kept."
+            ),
+            Self::CronRemove => {
+                "Auto-renewal stops for every app on this host. Certificates will expire \
+                 unless renewed manually."
+                    .to_owned()
+            }
+        }
+    }
+
+    fn button(&self) -> &'static str {
+        match self {
+            Self::Disable => "Yes, disable",
+            Self::Revoke => "Yes, revoke",
+            Self::Cleanup => "Yes, clean up",
+            Self::CronRemove => "Yes, remove cron job",
+        }
+    }
+
+    fn post_url(&self, name: &str) -> String {
+        match self {
+            Self::Disable => format!("/apps/{name}/tls/disable"),
+            Self::Revoke => format!("/apps/{name}/tls/revoke"),
+            Self::Cleanup => format!("/apps/{name}/tls/cleanup"),
+            Self::CronRemove => format!("/apps/{name}/tls/cron-job/remove"),
+        }
+    }
+}
+
+/// Shared validation for the confirm screens. Returns the action or an
+/// already-rendered response appropriate for the request (htmx fragment vs.
+/// redirect), mirroring `reject`.
+async fn resolve_confirm(
+    state: &AppState,
+    session: &Session,
+    req: &HttpRequest,
+    name: &str,
+    action_raw: &str,
+) -> Result<ConfirmAction, HttpResponse> {
+    let reject_response = |message: &str| match reject(session, req, name, message) {
+        Ok(resp) => resp,
+        Err(err) => err.error_response(),
+    };
+    let Some(action) = ConfirmAction::parse(action_raw) else {
+        return Err(reject_response("Unknown action."));
+    };
+    let user = current_user(state, session)
+        .await
+        .map_err(|err| err.error_response())?;
+    if !user.role.can_manage_apps() {
+        return Err(reject_response("Your role does not allow this action."));
+    }
+    if let Err(err) = AppName::try_from(name.to_owned()) {
+        return Err(reject_response(&format!("Invalid app name: {err}")));
+    }
+    if state.snapshot.resolve_app(name).await.is_err() {
+        return Err(reject_response("App not found."));
+    }
+    if letsencrypt_support(state).await != Support::Supported {
+        return Err(reject_response(
+            "The letsencrypt plugin is not available on this host.",
+        ));
+    }
+    Ok(action)
+}
+
+/// htmx: renders the confirmation modal into `#modal-content`.
+pub async fn confirm_modal(
+    state: web::Data<AppState>,
+    session: Session,
+    req: HttpRequest,
+    path: web::Path<(String, String)>,
+) -> Result<HttpResponse, AppError> {
+    let (name, action_raw) = path.into_inner();
+    let action = match resolve_confirm(&state, &session, &req, &name, &action_raw).await {
+        Ok(action) => action,
+        Err(resp) => return Ok(resp),
+    };
+    let csrf_token = ensure_csrf(&session).await?;
+    render(&TlsConfirmModal {
+        csrf_token: &csrf_token,
+        title: action.title(&name),
+        body: action.body(&name),
+        button: action.button().to_owned(),
+        post_url: action.post_url(&name),
+    })
+}
+
+/// No-JS fallback: a full confirmation page whose form posts to the action.
+pub async fn confirm_page(
+    state: web::Data<AppState>,
+    session: Session,
+    req: HttpRequest,
+    path: web::Path<(String, String)>,
+) -> Result<HttpResponse, AppError> {
+    let (name, action_raw) = path.into_inner();
+    let action = match resolve_confirm(&state, &session, &req, &name, &action_raw).await {
+        Ok(action) => action,
+        Err(resp) => return Ok(resp),
+    };
+    let user = current_user(&state, &session).await?;
+    let csrf_token = ensure_csrf(&session).await?;
+    let flash = take_flash(&session);
+    render(&TlsConfirmPage {
+        email: &user.email,
+        csrf_token: &csrf_token,
+        flash: flash.as_ref(),
+        name: &name,
+        title: action.title(&name),
+        body: action.body(&name),
+        button: action.button().to_owned(),
+        post_url: action.post_url(&name),
+    })
 }
 
 fn reject(

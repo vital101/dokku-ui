@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::auth::csrf::generate_token;
+use crate::domain::AppName;
 use crate::domain::command::DokkuCommand;
 use crate::domain::job::{CompletionRefresh, JobPayload, JobSpec};
-use crate::domain::parse::parse_app_links;
+use crate::domain::parse::{parse_app_links, parse_ps_report};
 use crate::domain::service_name::ServiceName;
 use crate::domain::service_plugin::ServicePlugin;
 use crate::storage::runs::{RunOutcome, SqliteRunsRepo};
@@ -109,6 +110,8 @@ async fn execute_job(state: AppState, job_id: String, owner: String) {
                 redirect: job.payload.completion.redirect,
             };
             record_service_image_config(&state, &job.payload.plan).await;
+            record_deploy_outcomes(&state, &job.payload.plan, true).await;
+            maybe_spawn_health_check(&state, &job.payload.plan);
             refresh_after(&state, &job.run_id, job.payload.completion.refresh).await;
             let _ = state.jobs.complete(&job_id).await;
             let _ = state.action_runs.finish(&job.run_id, &outcome).await;
@@ -151,9 +154,111 @@ async fn execute_job(state: AppState, job_id: String, owner: String) {
                 redirect: None,
             };
             let message = err.to_string();
+            record_deploy_outcomes(&state, &job.payload.plan, false).await;
             let _ = state.jobs.fail(&job_id, &message).await;
             let _ = state.action_runs.finish(&job.run_id, &outcome).await;
         }
+    }
+}
+
+/// Records deploy-source outcomes (`app_deploy_sources.last_ok`) for the
+/// deploy-from specs in the plan, and clears per-app rows when an app is
+/// destroyed. Best-effort: a bookkeeping failure never fails the job.
+async fn record_deploy_outcomes(state: &AppState, plan: &[JobSpec], ok: bool) {
+    for spec in plan {
+        if let Some((kind, app, value)) = spec.deploy_source() {
+            if let Err(err) = state.deploy_sources.record(app, kind, value, ok).await {
+                tracing::warn!(error = %err, "failed to record deploy source outcome");
+            }
+        }
+        if let JobSpec::AppDestroy { app } = spec {
+            if let Err(err) = state.deploy_sources.delete_app(app).await {
+                tracing::warn!(error = %err, "failed to clear deploy sources for destroyed app");
+            }
+        }
+    }
+}
+
+/// After a successful deploy-from run, poll `ps:report` until the app comes up
+/// running (or the attempts run out) and record the verdict; the Deploy tab
+/// shows an unhealthy banner + rollback when the last check failed. Spawned so
+/// the polling never delays job completion.
+fn maybe_spawn_health_check(state: &AppState, plan: &[JobSpec]) {
+    let Some((_, app, _)) = plan.iter().find_map(JobSpec::deploy_source) else {
+        return;
+    };
+    if state.settings.deploy_health_attempts == 0 {
+        return;
+    }
+    let state = state.clone();
+    let app = app.to_owned();
+    tokio::spawn(async move {
+        verify_deploy_health(
+            &state,
+            app,
+            Duration::from_secs(state.settings.deploy_health_settle_secs),
+            Duration::from_secs(state.settings.deploy_health_interval_secs),
+            state.settings.deploy_health_attempts,
+        )
+        .await;
+    });
+}
+
+/// Polls `ps:report <app>` after a deploy: waits `settle`, then checks up to
+/// `attempts` times every `interval`. Writes a health verdict only when at
+/// least one report was readable — an SSH/parse failure leaves the previous
+/// verdict alone instead of false-alarming.
+pub async fn verify_deploy_health(
+    state: &AppState,
+    app: String,
+    settle: Duration,
+    interval: Duration,
+    attempts: u64,
+) {
+    if attempts == 0 {
+        return;
+    }
+    tokio::time::sleep(settle).await;
+    let app_name = match AppName::try_from(app.clone()) {
+        Ok(app_name) => app_name,
+        Err(err) => {
+            tracing::warn!(error = %err, "deploy health check: invalid app name `{app}`");
+            return;
+        }
+    };
+    let mut got_report = false;
+    let mut running = false;
+    for _ in 0..attempts {
+        match state
+            .dokku
+            .exec(&DokkuCommand::PsReport {
+                app: app_name.clone(),
+            })
+            .await
+        {
+            Ok(output) => match parse_ps_report(&output.stdout) {
+                Ok(report) => {
+                    got_report = true;
+                    if report.running {
+                        running = true;
+                        break;
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "deploy health check: unparseable ps:report");
+                }
+            },
+            Err(err) => {
+                tracing::warn!(error = %err, "deploy health check: ps:report failed");
+            }
+        }
+        tokio::time::sleep(interval).await;
+    }
+    if !got_report {
+        return;
+    }
+    if let Err(err) = state.deploy_sources.set_health(&app, running).await {
+        tracing::warn!(error = %err, "failed to record deploy health verdict");
     }
 }
 

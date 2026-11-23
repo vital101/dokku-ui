@@ -227,6 +227,18 @@ pub fn parse_letsencrypt_active(output: &str) -> bool {
     output.lines().map(str::trim).any(|line| line == "true")
 }
 
+/// `letsencrypt:report <app> --letsencrypt-autorenew` -> whether the
+/// server-wide auto-renew cron job is installed. `letsencrypt:cron-job` has
+/// no status flag on plugin 0.20.4; this report flag reads the global
+/// `autorenew` marker file that `--add`/`--remove` create/delete and prints
+/// the literal `true`/`false`.
+pub fn parse_letsencrypt_autorenew(output: &str) -> bool {
+    output
+        .lines()
+        .map(strip_ansi)
+        .any(|line| line.trim() == "true")
+}
+
 /// `certs:report [<app>]` -> the first `=====> <app> ssl information` section
 /// (callers pass a single app). Values are prose/plain; malformed output
 /// yields `None`.
@@ -807,6 +819,7 @@ pub fn parse_service_info(output: &str, plugin: &str, service: &str) -> Option<S
             }
             "dsn" => info.dsn = (!value.is_empty()).then_some(value),
             "config options" => info.config_options = value,
+            "shm size" => info.shm_size = value,
             "initial network" => info.initial_network = value,
             "post create network" => info.post_create_network = value,
             "post start network" => info.post_start_network = value,
@@ -1065,6 +1078,8 @@ mod tests {
         include_str!("../../tests/fixtures/letsencrypt_active_true.txt");
     const LETSENCRYPT_ACTIVE_FALSE: &str =
         include_str!("../../tests/fixtures/letsencrypt_active_false.txt");
+    const LETSENCRYPT_AUTORENEW_TRUE: &str =
+        include_str!("../../tests/fixtures/letsencrypt_report_autorenew_true.txt");
     const CERTS_REPORT: &str = include_str!("../../tests/fixtures/certs_report.txt");
     const CERTS_REPORT_APP: &str = include_str!("../../tests/fixtures/certs_report_app.txt");
     const CERTS_REPORT_DISABLED: &str =
@@ -1158,6 +1173,18 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn parses_letsencrypt_autorenew_report_flag() {
+        assert!(parse_letsencrypt_autorenew(LETSENCRYPT_AUTORENEW_TRUE));
+        assert!(!parse_letsencrypt_autorenew("false\n"));
+        assert!(!parse_letsencrypt_autorenew(""));
+        assert!(!parse_letsencrypt_autorenew("not true\n"));
+        // banner noise around the value must not flip the answer
+        assert!(parse_letsencrypt_autorenew(
+            "-----> alpha letsencrypt information\ntrue\n"
+        ));
     }
 
     #[test]
@@ -1876,9 +1903,24 @@ mod tests {
         let output = "=====> x redis service information\n       Config options:       --shm-size 1g\n       Initial network:      internal\n       Post create network:  net-a,net-b\n       Post start network:   net-c\n       Status:               running\n";
         let info = parse_service_info(output, "redis", "x").expect("info");
         assert_eq!(info.config_options, "--shm-size 1g");
+        assert_eq!(info.shm_size, "");
         assert_eq!(info.initial_network, "internal");
         assert_eq!(info.post_create_network, "net-a,net-b");
         assert_eq!(info.post_start_network, "net-c");
+    }
+
+    #[test]
+    fn service_info_parses_an_optional_shm_size_line() {
+        // The installed plugin generation prints no `Shm size:` line, but a
+        // newer one may; when present it must surface so the upgrade form can
+        // pre-fill it.
+        let output = "=====> x redis service information\n       Shm size:             1g\n       Status:               running\n";
+        let info = parse_service_info(output, "redis", "x").expect("info");
+        assert_eq!(info.shm_size, "1g");
+        // A dash means unset, like every other report value.
+        let output = "=====> x redis service information\n       Shm size:             -\n       Status:               running\n";
+        let info = parse_service_info(output, "redis", "x").expect("info");
+        assert_eq!(info.shm_size, "");
     }
 
     #[test]

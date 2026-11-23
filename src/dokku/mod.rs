@@ -42,5 +42,5 @@ pub use stats_pages::{service_data_usage, service_stats, storage_entries, volume
 pub use storage_pages::app_mounts;
 pub use workers::{
     DEFAULT_MAX_ATTEMPTS, JOB_HEARTBEAT, JOB_LEASE_SECS, RETRY_BACKOFF_BASE_SECS,
-    RETRY_BACKOFF_MAX_SECS, WORKER_POLL, spawn_job_executor, spawn_worker,
+    RETRY_BACKOFF_MAX_SECS, WORKER_POLL, spawn_job_executor, spawn_worker, verify_deploy_health,
 };

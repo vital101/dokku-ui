@@ -1,0 +1,48 @@
+<div data-modal>
+  <div class="border-b border-red-900/60 bg-red-950/30 px-5 py-4">
+    <h2 class="text-sm font-medium text-white">Replace all domains for {{ name }}?</h2>
+  </div>
+  <div class="px-5 py-4">
+    <p class="text-sm text-slate-400">
+      The submitted list becomes the complete vhost list for
+      <span class="font-mono text-white">{{ name }}</span>. The changes below apply to the
+      proxy immediately.
+    </p>
+    <dl class="mt-4 space-y-3 text-sm">
+      <div>
+        <dt class="text-xs font-medium text-red-300">Removed from the proxy immediately</dt>
+        <dd class="mt-1 font-mono text-slate-200">
+          {% if removed.is_empty() %}Nothing — every current vhost stays.{% else %}{{ removed.join(", ") }}{% endif %}
+        </dd>
+      </div>
+      <div>
+        <dt class="text-xs font-medium text-emerald-300">Stays routed to this app</dt>
+        <dd class="mt-1 font-mono text-slate-200">
+          {% if kept.is_empty() %}—{% else %}{{ kept.join(", ") }}{% endif %}
+        </dd>
+      </div>
+      <div>
+        <dt class="text-xs font-medium text-sky-300">Added</dt>
+        <dd class="mt-1 font-mono text-slate-200">
+          {% if added.is_empty() %}—{% else %}{{ added.join(", ") }}{% endif %}
+        </dd>
+      </div>
+    </dl>
+    <form method="post" action="/apps/{{ name }}/domains/set"
+          hx-post="/apps/{{ name }}/domains/set" hx-target="#modal-content" hx-swap="innerHTML"
+          data-action-form class="mt-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="domains" value="{{ raw }}">
+      <div class="flex justify-end gap-3">
+        <button type="button" data-modal-close
+                class="rounded-md border border-slate-700 px-4 py-3 text-sm font-medium text-slate-300 hover:bg-slate-800">
+          Cancel
+        </button>
+        <button type="submit"
+                class="app-action rounded-md bg-red-600 px-4 py-2 text-sm font-medium on-accent hover:bg-red-700">
+          <span class="app-action-label">Yes, replace domains</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>

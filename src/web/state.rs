@@ -5,6 +5,7 @@ use sqlx::SqlitePool;
 use crate::dokku::{CapabilitiesStore, DokkuClient, SnapshotStore};
 use crate::images::ImageTagStore;
 use crate::settings::Settings;
+use crate::storage::deploy_sources::SqliteDeploySources;
 use crate::storage::jobs::SqliteJobsRepo;
 use crate::storage::runs::SqliteRunsRepo;
 use crate::storage::service_image_config::SqliteServiceImageConfig;
@@ -20,6 +21,7 @@ pub struct AppState {
     pub action_runs: Arc<SqliteRunsRepo>,
     pub jobs: Arc<SqliteJobsRepo>,
     pub webhooks: Arc<SqliteWebhooksRepo>,
+    pub deploy_sources: Arc<SqliteDeploySources>,
     pub image_tags: Arc<ImageTagStore>,
     pub service_image_config: Arc<SqliteServiceImageConfig>,
 }

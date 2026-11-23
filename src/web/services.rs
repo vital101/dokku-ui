@@ -117,6 +117,9 @@ struct OverviewPartial<'a> {
     stored_env_present: bool,
     /// The stored env is non-empty, so the card masks it behind re-auth.
     has_stored_env: bool,
+    /// Number of `;`-separated assignments in the stored env, so the masked
+    /// field can say how much is stored without leaking any of it.
+    stored_env_count: usize,
 }
 
 #[derive(Template)]
@@ -602,6 +605,10 @@ pub async fn overview_partial(
                 .flatten();
             let stored_env_present = stored_env.is_some();
             let has_stored_env = stored_env.as_deref().is_some_and(|env| !env.is_empty());
+            let stored_env_count = stored_env
+                .as_deref()
+                .map(|env| env.split(';').filter(|kv| !kv.trim().is_empty()).count())
+                .unwrap_or(0);
             let csrf_token = ensure_csrf(&session).await?;
             render(&OverviewPartial {
                 plugin,
@@ -614,6 +621,7 @@ pub async fn overview_partial(
                 upgrade_tag,
                 stored_env_present,
                 has_stored_env,
+                stored_env_count,
             })
         }
         Ok(None) => error_fragment(

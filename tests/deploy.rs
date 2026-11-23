@@ -300,7 +300,7 @@ async fn hx_sync_streams_with_flag_ref_and_audit() {
         Ok(DokkuOutput::ok("-----> Cloning alpha\n")),
     );
     let (state, client, _dir) = harness(client).await;
-    let app = test::init_service(build_app(state)).await;
+    let app = test::init_service(build_app(state.clone())).await;
     let cookie = complete_setup(&app).await;
     let csrf = shell_csrf(&app, &cookie).await;
 
@@ -309,7 +309,7 @@ async fn hx_sync_streams_with_flag_ref_and_audit() {
         hx_form_request(
             "/apps/alpha/deploy/sync",
             format!(
-                "csrf_token={csrf}&repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo.git&git_ref=main&build_mode=build"
+                "csrf_token={csrf}&repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo.git&git_ref=main&build_mode=build&confirmed=on"
             ),
         )
         .cookie(cookie.clone())
@@ -334,6 +334,92 @@ async fn hx_sync_streams_with_flag_ref_and_audit() {
         }),
         "sync ran with the build flag"
     );
+    // The successful deploy is recorded as a known-good source.
+    let sources = state
+        .deploy_sources
+        .list("alpha", dokku_ui::storage::deploy_sources::KIND_REPO)
+        .await
+        .expect("list");
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].value, "https://github.com/org/repo.git");
+    assert!(sources[0].last_ok, "the executor marked the source ok");
+}
+
+#[tokio::test]
+async fn hx_deploy_from_forms_require_a_confirm_step_first() {
+    let client = seeded_app_client().stub(
+        DokkuCommand::GitSync {
+            app: app_name("alpha"),
+            repo: "https://github.com/org/repo.git".into(),
+            git_ref: None,
+            build_mode: GitBuildMode::BuildIfChanges,
+        },
+        Ok(DokkuOutput::ok("-----> Cloning alpha\n")),
+    );
+    let (state, client, _dir) = harness(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = shell_csrf(&app, &cookie).await;
+
+    // Step 1: without confirmed=on the endpoint renders the confirm modal with
+    // the exact argv and does not enqueue anything.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/apps/alpha/deploy/sync",
+            format!(
+                "csrf_token={csrf}&repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo.git&build_mode=build-if-changes"
+            ),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let html = get_body(resp).await;
+    assert!(html.contains("Confirm deploy from git"), "{html}");
+    assert!(
+        html.contains("dokku git:sync --build-if-changes alpha https://github.com/org/repo.git"),
+        "exact argv preview: {html}"
+    );
+    assert!(html.contains(r#"name="confirmed" value="on""#), "{html}");
+    assert!(html.contains("replaces the current deployment"), "{html}");
+    assert!(!html.contains("data-run-url"), "no run started yet: {html}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::GitSync { .. })),
+        "nothing ran before confirmation"
+    );
+
+    // Step 2: re-posting with confirmed=on enqueues the run.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/apps/alpha/deploy/sync",
+            format!(
+                "csrf_token={csrf}&repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo.git&build_mode=build-if-changes&confirmed=on"
+            ),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    let html = get_body(resp).await;
+    assert!(html.contains("Syncing from git for alpha"), "{html}");
+    let (_, events) = sse_events(&app, &run_url(&html), &cookie).await;
+    assert!(events.contains(r#""ok":true"#), "{events}");
+    wait_for_call(
+        &client,
+        &DokkuCommand::GitSync {
+            app: app_name("alpha"),
+            repo: "https://github.com/org/repo.git".into(),
+            git_ref: None,
+            build_mode: GitBuildMode::BuildIfChanges,
+        },
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -361,11 +447,13 @@ async fn hx_image_and_archive_deploys_stream() {
     for (path, body) in [
         (
             "/apps/alpha/deploy/from-image",
-            format!("csrf_token={csrf}&image=ghcr.io%2Forg%2Fapp%3Av1"),
+            format!("csrf_token={csrf}&image=ghcr.io%2Forg%2Fapp%3Av1&confirmed=on"),
         ),
         (
             "/apps/alpha/deploy/from-archive",
-            format!("csrf_token={csrf}&archive_url=https%3A%2F%2Fexample.com%2Fapp.tar.gz"),
+            format!(
+                "csrf_token={csrf}&archive_url=https%3A%2F%2Fexample.com%2Fapp.tar.gz&confirmed=on"
+            ),
         ),
     ] {
         let resp = test::call_service(
@@ -425,7 +513,12 @@ async fn deploy_actions_reject_invalid_input_without_dokku() {
         (
             "/apps/alpha/deploy/from-archive",
             format!("csrf_token={csrf}&archive_url=ftp%3A%2F%2Fexample.com%2Fapp.tar.gz"),
-            "http(s) URL",
+            "https:// URL",
+        ),
+        (
+            "/apps/alpha/deploy/from-archive",
+            format!("csrf_token={csrf}&archive_url=http%3A%2F%2Fexample.com%2Fapp.tar.gz"),
+            "https:// URL",
         ),
     ] {
         let resp = test::call_service(
@@ -546,12 +639,39 @@ async fn non_htmx_sync_queues_flash_and_is_audited() {
     let cookie = complete_setup(&app).await;
     let csrf = shell_csrf(&app, &cookie).await;
 
+    // No-JS step 1: the POST renders a full confirm page (200) with the argv.
     let resp = test::call_service(
         &app,
         form_request(
             "/apps/alpha/deploy/sync",
             format!(
                 "csrf_token={csrf}&repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo.git&build_mode=no-build"
+            ),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let page = get_body(resp).await;
+    assert!(page.contains("Confirm deploy from git"), "{page}");
+    assert!(
+        page.contains("No build runs") || page.contains("not built"),
+        "no-build warning: {page}"
+    );
+    assert!(
+        page.contains("dokku git:sync alpha https://github.com/org/repo.git"),
+        "{page}"
+    );
+    let confirm_csrf = extract_csrf(&page);
+
+    // No-JS step 2: confirming enqueues and redirects with a flash.
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/apps/alpha/deploy/sync",
+            format!(
+                "csrf_token={confirm_csrf}&repo=https%3A%2F%2Fgithub.com%2Forg%2Frepo.git&build_mode=no-build&confirmed=on"
             ),
         )
         .cookie(cookie.clone())
@@ -700,4 +820,490 @@ async fn deploy_history_lists_deploy_runs_and_skips_other_operations() {
     assert!(body.contains("git.sync"), "{body}");
     assert!(body.contains("github-webhook"), "{body}");
     assert!(!body.contains("app.restart"), "non-deploy runs are hidden");
+}
+
+const GIT_REPORT_WITH_IMAGE: &str = "=====> alpha git information
+       Git computed deploy branch:    main
+       Git deploy branch:
+       Git sha:                           42f259682f0be9ad814b5f7b02b7766b2b0c3f4
+       Git source image:                  ghcr.io/org/app:v2
+       Git last updated at:               1791235123
+";
+
+async fn seed_webhook(state: &AppState, repo: &str) {
+    use dokku_ui::storage::webhooks::Webhook;
+    state
+        .webhooks
+        .upsert(&Webhook {
+            app: "alpha".to_owned(),
+            repo: repo.to_owned(),
+            branch: "release".to_owned(),
+            build_mode: "build".to_owned(),
+            secret: "whsec".to_owned(),
+            enabled: true,
+        })
+        .await
+        .expect("webhook");
+}
+
+#[tokio::test]
+async fn partial_prefills_known_sources_and_masks_credentials() {
+    use dokku_ui::storage::deploy_sources::{KIND_ARCHIVE, KIND_IMAGE, KIND_REPO};
+
+    let client = seeded_app_client().stub(
+        DokkuCommand::GitReport {
+            app: app_name("alpha"),
+        },
+        Ok(DokkuOutput::ok(GIT_REPORT_WITH_IMAGE)),
+    );
+    let (state, _client, _dir) = harness(client).await;
+    seed_webhook(&state, "https://github.com/org/repo.git").await;
+    state
+        .deploy_sources
+        .record(
+            "alpha",
+            KIND_REPO,
+            "https://deploy:tok3n@github.com/org/private.git",
+            true,
+        )
+        .await
+        .expect("record repo");
+    state
+        .deploy_sources
+        .record("alpha", KIND_IMAGE, "ghcr.io/org/app:v1", true)
+        .await
+        .expect("record image");
+    state
+        .deploy_sources
+        .record(
+            "alpha",
+            KIND_ARCHIVE,
+            "https://example.com/app.tar.gz",
+            false,
+        )
+        .await
+        .expect("record archive");
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/partials/deploy")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+
+    assert!(
+        body.contains("data-source-select"),
+        "source dropdowns: {body}"
+    );
+    // The webhook repo is the pre-selected repository option.
+    assert!(
+        body.contains(r#"value="https://github.com/org/repo.git" selected"#),
+        "{body}"
+    );
+    // A credentialed known repo gets a keyed sentinel token and a masked label.
+    assert!(body.contains(r#"value="known:"#), "sentinel token: {body}");
+    assert!(
+        body.contains("https://***@github.com/org/private.git (last deploy ok)"),
+        "masked label: {body}"
+    );
+    assert!(
+        !body.contains("tok3n"),
+        "credentials never reach the HTML: {body}"
+    );
+    // The ref and build mode pre-fill from the webhook config.
+    assert!(
+        body.contains(r#"id="sync-ref" type="text" name="git_ref" value="release""#),
+        "{body}"
+    );
+    assert!(body.contains(r#"value="build" selected"#), "{body}");
+    // The currently deployed image heads the image dropdown; known sources follow.
+    assert!(
+        body.contains(r#"value="ghcr.io/org/app:v2" selected"#),
+        "current image option: {body}"
+    );
+    assert!(
+        body.contains("ghcr.io/org/app:v2 (currently deployed)"),
+        "{body}"
+    );
+    assert!(
+        body.contains("ghcr.io/org/app:v1 (last deploy ok)"),
+        "{body}"
+    );
+    assert!(
+        body.contains("https://example.com/app.tar.gz (last attempt failed)"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn webhook_sentinel_resolves_the_stored_repo_server_side() {
+    let credentialed = "https://deploy:tok3n@github.com/org/repo.git";
+    let client = seeded_app_client().stub(
+        DokkuCommand::GitSync {
+            app: app_name("alpha"),
+            repo: credentialed.into(),
+            git_ref: None,
+            build_mode: GitBuildMode::BuildIfChanges,
+        },
+        Ok(DokkuOutput::ok("")),
+    );
+    let (state, client, _dir) = harness(client).await;
+    seed_webhook(&state, credentialed).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = shell_csrf(&app, &cookie).await;
+
+    // The webhook sentinel resolves to the stored repo, credentials included.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/apps/alpha/deploy/sync",
+            format!(
+                "csrf_token={csrf}&repo_source=webhook&build_mode=build-if-changes&confirmed=on"
+            ),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let html = get_body(resp).await;
+    let (_, events) = sse_events(&app, &run_url(&html), &cookie).await;
+    assert!(events.contains(r#""ok":true"#), "{events}");
+    assert!(
+        client.calls().contains(&DokkuCommand::GitSync {
+            app: app_name("alpha"),
+            repo: credentialed.into(),
+            git_ref: None,
+            build_mode: GitBuildMode::BuildIfChanges,
+        }),
+        "the stored credentialed repo ran"
+    );
+}
+
+#[tokio::test]
+async fn known_sentinel_resolves_against_the_stored_sources() {
+    use dokku_ui::storage::deploy_sources::KIND_REPO;
+
+    let credentialed = "https://deploy:tok3n@github.com/org/private.git";
+    let client = seeded_app_client().stub(
+        DokkuCommand::GitSync {
+            app: app_name("alpha"),
+            repo: credentialed.into(),
+            git_ref: None,
+            build_mode: GitBuildMode::BuildIfChanges,
+        },
+        Ok(DokkuOutput::ok("")),
+    );
+    let (state, client, _dir) = harness(client).await;
+    state
+        .deploy_sources
+        .record("alpha", KIND_REPO, credentialed, true)
+        .await
+        .expect("record known repo");
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = shell_csrf(&app, &cookie).await;
+
+    // The dropdown carries the keyed sentinel, never the credentialed value.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/partials/deploy")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    let partial = get_body(resp).await;
+    assert!(!partial.contains("tok3n"), "credentials masked: {partial}");
+    let marker = r#"value="known:"#;
+    let start = partial.find(marker).expect("sentinel option") + marker.len();
+    let token = format!(
+        "known:{}",
+        &partial[start..partial[start..].find('"').expect("quote") + start]
+    );
+
+    // Posting the sentinel resolves to the stored value server-side.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/apps/alpha/deploy/sync",
+            format!(
+                "csrf_token={csrf}&repo_source={token}&build_mode=build-if-changes&confirmed=on"
+            ),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    let html = get_body(resp).await;
+    let (_, events) = sse_events(&app, &run_url(&html), &cookie).await;
+    assert!(events.contains(r#""ok":true"#), "{events}");
+    assert!(
+        client.calls().contains(&DokkuCommand::GitSync {
+            app: app_name("alpha"),
+            repo: credentialed.into(),
+            git_ref: None,
+            build_mode: GitBuildMode::BuildIfChanges,
+        }),
+        "the known sentinel resolved to the stored credentialed repo"
+    );
+
+    // A bogus sentinel is rejected without touching dokku.
+    let before = client.calls().len();
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/apps/alpha/deploy/sync",
+            format!(
+                "csrf_token={csrf}&repo_source=known:deadbeefdeadbeef&build_mode=build&confirmed=on"
+            ),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    let html = get_body(resp).await;
+    assert!(html.contains("no longer available"), "{html}");
+    assert_eq!(
+        client.calls().len(),
+        before,
+        "no dokku call for a bogus sentinel"
+    );
+}
+
+#[tokio::test]
+async fn mutable_image_tag_requires_explicit_acknowledgement() {
+    let client = seeded_app_client().stub(
+        DokkuCommand::GitFromImage {
+            app: app_name("alpha"),
+            image: "ghcr.io/org/app:latest".into(),
+        },
+        Ok(DokkuOutput::ok("")),
+    );
+    let (state, client, _dir) = harness(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = shell_csrf(&app, &cookie).await;
+
+    // The confirm step for a mutable tag shows the acknowledgement checkbox.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/apps/alpha/deploy/from-image",
+            format!("csrf_token={csrf}&image=ghcr.io%2Forg%2Fapp%3Alatest"),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    let html = get_body(resp).await;
+    assert!(html.contains("mutable"), "{html}");
+    assert!(html.contains(r#"name="ack_mutable""#), "{html}");
+
+    // Confirmed but not acknowledged: rejected, nothing runs.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/apps/alpha/deploy/from-image",
+            format!("csrf_token={csrf}&image=ghcr.io%2Forg%2Fapp%3Alatest&confirmed=on"),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    let html = get_body(resp).await;
+    assert!(html.contains("mutable"), "{html}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::GitFromImage { .. })),
+        "no deploy without the acknowledgement"
+    );
+
+    // Acknowledged: the deploy runs.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/apps/alpha/deploy/from-image",
+            format!(
+                "csrf_token={csrf}&image=ghcr.io%2Forg%2Fapp%3Alatest&confirmed=on&ack_mutable=on"
+            ),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    let html = get_body(resp).await;
+    let (_, events) = sse_events(&app, &run_url(&html), &cookie).await;
+    assert!(events.contains(r#""ok":true"#), "{events}");
+    assert!(
+        client.calls().contains(&DokkuCommand::GitFromImage {
+            app: app_name("alpha"),
+            image: "ghcr.io/org/app:latest".into(),
+        }),
+        "acknowledged mutable deploy ran"
+    );
+}
+
+#[tokio::test]
+async fn rollback_enqueues_the_previous_known_good_source() {
+    use dokku_ui::storage::deploy_sources::KIND_IMAGE;
+    use dokku_ui::storage::runs::TargetKind;
+
+    let client = seeded_app_client().stub(
+        DokkuCommand::GitFromImage {
+            app: app_name("alpha"),
+            image: "ghcr.io/org/app:v1".into(),
+        },
+        Ok(DokkuOutput::ok("")),
+    );
+    let (state, client, _dir) = harness(client).await;
+    // v1 was deployed successfully before; v2 is the latest (failed) attempt.
+    state
+        .deploy_sources
+        .record("alpha", KIND_IMAGE, "ghcr.io/org/app:v1", true)
+        .await
+        .expect("record v1");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    state
+        .deploy_sources
+        .record("alpha", KIND_IMAGE, "ghcr.io/org/app:v2", false)
+        .await
+        .expect("record v2");
+    let app = test::init_service(build_app(state.clone())).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = shell_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request("/apps/alpha/deploy/rollback", format!("csrf_token={csrf}"))
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let html = get_body(resp).await;
+    assert!(html.contains("Rolling back alpha"), "{html}");
+    let (_, events) = sse_events(&app, &run_url(&html), &cookie).await;
+    assert!(events.contains(r#""ok":true"#), "{events}");
+    assert!(
+        client.calls().contains(&DokkuCommand::GitFromImage {
+            app: app_name("alpha"),
+            image: "ghcr.io/org/app:v1".into(),
+        }),
+        "rollback redeployed the previous known-good image"
+    );
+
+    // The rollback is audited as a deploy.
+    let runs = state
+        .action_runs
+        .list_for_target(TargetKind::App, "alpha", 10)
+        .await
+        .expect("runs");
+    assert!(
+        runs.iter().any(|run| run.operation == "git.rollback"),
+        "{runs:?}"
+    );
+}
+
+#[tokio::test]
+async fn rollback_without_a_previous_source_is_rejected() {
+    use dokku_ui::storage::deploy_sources::KIND_IMAGE;
+
+    let (state, client, _dir) = harness(seeded_app_client()).await;
+    state
+        .deploy_sources
+        .record("alpha", KIND_IMAGE, "ghcr.io/org/app:v1", true)
+        .await
+        .expect("record v1");
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = shell_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request("/apps/alpha/deploy/rollback", format!("csrf_token={csrf}"))
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let html = get_body(resp).await;
+    assert!(html.contains("No previous known-good source"), "{html}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::GitFromImage { .. })),
+        "nothing ran"
+    );
+}
+
+#[tokio::test]
+async fn unhealthy_banner_offers_rollback_to_the_previous_source() {
+    use dokku_ui::storage::deploy_sources::KIND_IMAGE;
+
+    let (state, _client, _dir) = harness(seeded_app_client()).await;
+    state
+        .deploy_sources
+        .record("alpha", KIND_IMAGE, "ghcr.io/org/app:v1", true)
+        .await
+        .expect("record v1");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    state
+        .deploy_sources
+        .record("alpha", KIND_IMAGE, "ghcr.io/org/app:v2", false)
+        .await
+        .expect("record v2");
+    state
+        .deploy_sources
+        .set_health("alpha", false)
+        .await
+        .expect("health");
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/partials/deploy")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(body.contains("did not come up healthy"), "{body}");
+    assert!(
+        body.contains(r#"hx-post="/apps/alpha/deploy/rollback""#),
+        "{body}"
+    );
+    assert!(body.contains("Roll back to ghcr.io/org/app:v1"), "{body}");
+
+    // A healthy verdict shows no banner.
+    let (state, _client, _dir) = harness(seeded_app_client()).await;
+    state
+        .deploy_sources
+        .set_health("alpha", true)
+        .await
+        .expect("health");
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/partials/deploy")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(!body.contains("did not come up healthy"), "{body}");
 }

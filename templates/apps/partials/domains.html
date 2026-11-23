@@ -1,8 +1,15 @@
 <div class="space-y-6">
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <div class="flex items-center justify-between">
-      <h2 class="text-sm font-medium text-white">Vhosts</h2>
-      <span class="text-xs text-slate-400">updated {{ updated }}</span>
+    <div class="flex items-center justify-between gap-4">
+      <div>
+        <h2 class="text-sm font-medium text-white">Vhosts</h2>
+        <p class="mt-1 text-xs text-slate-400">
+          Vhosts are the hostnames the proxy routes to this app. The DNS column shows whether
+          each domain currently resolves to this host — a listed vhost whose DNS points
+          elsewhere is unreachable.
+        </p>
+      </div>
+      <span class="shrink-0 text-xs text-slate-400">updated {{ updated }}</span>
     </div>
     {% if !report.enabled %}
     <p class="mt-4 text-sm text-slate-400">VHOST support is disabled for this app.</p>
@@ -34,11 +41,14 @@
           </td>
           <td class="py-2 text-right">
             {% if can_manage %}
-            <form hx-post="/apps/{{ name }}/domains/remove" hx-target="#modal-content" hx-swap="innerHTML"
-                  method="post" data-action-form class="inline">
+            <form hx-post="/apps/{{ name }}/domains/remove/confirm" action="/apps/{{ name }}/domains/remove"
+                  method="post" hx-target="#modal-content" hx-swap="innerHTML"
+                  data-action-form class="inline">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="domain" value="{{ row.domain }}">
-              <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
+              <button type="submit"
+                      data-tooltip="Remove this vhost: the proxy stops routing {{ row.domain }} to this app immediately, after a confirmation."
+                      class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-slate-700">
                 Remove
               </button>
             </form>
@@ -54,8 +64,13 @@
   {% if can_manage %}
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <h2 class="text-sm font-medium text-white">Add domains</h2>
-    <form hx-post="/apps/{{ name }}/domains/add" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4 flex items-end gap-2">
+    <p class="mt-1 text-sm text-slate-400">
+      Adds these hostnames to the proxy on top of the current vhosts, effective immediately —
+      existing domains are kept. DNS should already point at this host (see the DNS column above).
+    </p>
+    <form hx-post="/apps/{{ name }}/domains/add" action="/apps/{{ name }}/domains/add"
+          method="post" hx-target="#modal-content" hx-swap="innerHTML"
+          data-action-form class="mt-4 flex items-end gap-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
         <label for="add-domains" class="mb-1 block text-sm text-slate-400">Domains (space or comma separated)</label>
@@ -63,6 +78,7 @@
                class="field">
       </div>
       <button type="submit"
+              data-tooltip="Add these domains to the proxy in addition to the current vhosts; existing vhosts are kept."
               class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
         Add
       </button>
@@ -72,11 +88,13 @@
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <h2 class="text-sm font-medium text-white">Replace all domains</h2>
     <p class="mt-1 text-sm text-slate-400">
-      Sets the complete vhost list for this app. Removing a domain here
-      removes it from the proxy immediately.
+      The submitted list becomes the complete vhost list for this app: every current vhost not
+      included is removed from the proxy immediately. You will be shown exactly what changes
+      and asked to confirm before anything runs.
     </p>
-    <form hx-post="/apps/{{ name }}/domains/set" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4 flex items-end gap-2">
+    <form hx-post="/apps/{{ name }}/domains/set/confirm" action="/apps/{{ name }}/domains/set"
+          method="post" hx-target="#modal-content" hx-swap="innerHTML"
+          data-action-form class="mt-4 flex items-end gap-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
         <label for="set-domains" class="mb-1 block text-sm text-slate-400">All domains</label>
@@ -84,7 +102,8 @@
                class="field">
       </div>
       <button type="submit"
-              class="app-action rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">
+              data-tooltip="Replace the complete vhost list — omitted domains are removed from the proxy immediately, after a confirmation."
+              class="app-action rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-red-300 hover:bg-slate-700">
         Replace
       </button>
     </form>

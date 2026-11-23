@@ -111,9 +111,10 @@
   <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
     <h2 class="text-sm font-medium text-white">Change image</h2>
     <p class="mt-1 text-xs text-slate-400">
-      Upgrading recreates the service container from the chosen image. It
-      re-applies the environment variables and config options below — on this
-      plugin generation those are cleared unless resubmitted.
+      Upgrading recreates the service container from the chosen image. Fields
+      are pre-filled with the current values where the plugin reports them.
+      Environment variables and config options are cleared unless resubmitted;
+      shm size and networks are kept when left blank.
     </p>
     <form method="post" action="/services/{{ plugin }}/{{ service }}/upgrade"
           hx-post="/services/{{ plugin }}/{{ service }}/upgrade" hx-target="#modal-content" hx-swap="innerHTML"
@@ -141,7 +142,7 @@
         <div id="upgrade-env-field">
           {% if has_stored_env %}
           <input id="upgrade-env" type="text" name="custom_env" value="" readonly
-                 placeholder="Stored value hidden"
+                 placeholder="{{ stored_env_count }} variable{% if stored_env_count != 1 %}s{% endif %} stored — hidden"
                  class="field font-mono text-slate-300">
           <input type="hidden" name="env_mode" value="stored">
           {% else %}
@@ -158,42 +159,73 @@
           Reveal to edit
         </button>
         <p class="mt-1 text-xs text-slate-400">
-          The stored custom env is not sent to the browser until you reveal it.
-          Revealing requires re-authentication and is audited.
+          {{ stored_env_count }} variable{% if stored_env_count != 1 %}s are{% else %} is{% endif %} stored
+          server-side and not sent to the browser until you reveal it. Revealing
+          requires re-authentication and is audited. Submitting without revealing
+          re-applies the stored value unchanged.
         </p>
-        {% else if !stored_env_present %}
+        {% else if stored_env_present %}
+        <p class="mt-1 text-xs text-slate-400">
+          Recorded as empty by this UI — leaving this blank keeps the env empty.
+        </p>
+        {% else %}
         <p class="mt-1 text-xs text-amber-400">
-          If this service was configured outside this UI, re-enter its custom
-          env or the upgrade will clear it.
+          No custom env is recorded for this service. If it was configured outside this UI,
+          re-enter it here — leaving this blank omits --custom-env, which clears the env
+          on this plugin generation.
         </p>
         {% endif %}
       </div>
       <div>
         <label for="upgrade-config" class="mb-1 block text-sm text-slate-400">Config options</label>
         <input id="upgrade-config" type="text" name="config_options" value="{{ info.config_options }}"
-               placeholder="--shm-size=1g"
+               placeholder="e.g. --shm-size=1g"
                class="field font-mono">
+        {% if info.config_options.is_empty() %}
+        <p class="mt-1 text-xs text-amber-400">
+          None are currently set. Leaving this blank omits --config-options,
+          which clears any existing config options on this plugin generation.
+        </p>
+        {% else %}
+        <p class="mt-1 text-xs text-slate-400">
+          Currently set (shown above). Edit to change; blank clears them.
+        </p>
+        {% endif %}
       </div>
       <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
-          <label for="upgrade-shm" class="mb-1 block text-sm text-slate-400">Shared memory (blank keeps)</label>
-          <input id="upgrade-shm" type="text" name="shm_size" placeholder="1g"
+          <label for="upgrade-shm" class="mb-1 block text-sm text-slate-400">Shared memory</label>
+          <input id="upgrade-shm" type="text" name="shm_size" value="{{ info.shm_size }}" placeholder="blank keeps"
                  class="field">
+          {% if info.shm_size.is_empty() %}
+          <p class="mt-1 text-xs text-slate-400">
+            Not reported by the plugin's info — blank keeps the current value.
+          </p>
+          {% endif %}
         </div>
         <div>
           <label for="upgrade-initial-network" class="mb-1 block text-sm text-slate-400">Initial network</label>
           <input id="upgrade-initial-network" type="text" name="initial_network" value="{{ info.initial_network }}"
                  class="field">
+          {% if info.initial_network.is_empty() %}
+          <p class="mt-1 text-xs text-slate-400">Not set — blank keeps the current setting.</p>
+          {% endif %}
         </div>
         <div>
           <label for="upgrade-post-create" class="mb-1 block text-sm text-slate-400">Post-create networks</label>
           <input id="upgrade-post-create" type="text" name="post_create_network" value="{{ info.post_create_network }}"
                  class="field">
+          {% if info.post_create_network.is_empty() %}
+          <p class="mt-1 text-xs text-slate-400">Not set — blank keeps the current setting.</p>
+          {% endif %}
         </div>
         <div>
           <label for="upgrade-post-start" class="mb-1 block text-sm text-slate-400">Post-start networks</label>
           <input id="upgrade-post-start" type="text" name="post_start_network" value="{{ info.post_start_network }}"
                  class="field">
+          {% if info.post_start_network.is_empty() %}
+          <p class="mt-1 text-xs text-slate-400">Not set — blank keeps the current setting.</p>
+          {% endif %}
         </div>
       </div>
       <label class="flex items-center gap-2 text-sm text-slate-300">
