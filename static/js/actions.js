@@ -36,6 +36,12 @@
     }
     var c = modalContent();
     if (c) c.innerHTML = "";
+    // Closing the modal detaches the run element, so the stream's done
+    // handler can no longer reach it — stop the SSE connection here and
+    // re-enable the action buttons immediately. The run itself keeps going
+    // server-side (persisted job) and the toast tray tracks its outcome.
+    stopRun();
+    clearBusy();
   }
 
   function setBusy(button) {
