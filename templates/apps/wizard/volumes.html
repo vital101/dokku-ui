@@ -71,13 +71,13 @@
         <label for="create-entry" class="mb-1 block text-sm text-slate-400">Entry name</label>
         <input id="create-entry" name="entry" type="text" required maxlength="45"
                pattern="[a-z0-9]([-a-z0-9]*[a-z0-9])?"
-               class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500"
+               class="field"
                placeholder="uploads">
       </div>
       <div class="flex-1">
         <label for="create-container" class="mb-1 block text-sm text-slate-400">Container path</label>
         <input id="create-container" name="container" type="text" required pattern="/.*"
-               class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500"
+               class="field"
                placeholder="/app/uploads">
       </div>
       <button type="submit"
@@ -102,7 +102,7 @@
       <div class="flex-1">
         <label for="attach-entry" class="mb-1 block text-sm text-slate-400">Entry</label>
         <select id="attach-entry" name="entry" required
-                class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white">
+                class="field">
           {% for entry in entries %}
           <option value="{{ entry.name }}">{{ entry.name }} ({{ entry.host_path }})</option>
           {% endfor %}
@@ -111,7 +111,7 @@
       <div class="flex-1">
         <label for="attach-entry-container" class="mb-1 block text-sm text-slate-400">Container path</label>
         <input id="attach-entry-container" name="container" type="text" required pattern="/.*"
-               class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500"
+               class="field"
                placeholder="/data">
       </div>
       <button type="submit"
@@ -130,13 +130,13 @@
       <div class="flex-1">
         <label for="attach-host" class="mb-1 block text-sm text-slate-400">Host path or volume</label>
         <input id="attach-host" name="host" type="text" required pattern="\S+"
-               class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500"
+               class="field"
                placeholder="/var/lib/dokku/data/storage/shared">
       </div>
       <div class="flex-1">
         <label for="attach-path-container" class="mb-1 block text-sm text-slate-400">Container path</label>
         <input id="attach-path-container" name="container" type="text" required pattern="/.*"
-               class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500"
+               class="field"
                placeholder="/mnt/shared">
       </div>
       <button type="submit"

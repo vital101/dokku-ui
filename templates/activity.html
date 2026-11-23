@@ -12,7 +12,7 @@
         <label for="user" class="text-sm text-slate-400">User</label>
         <input id="user" type="text" name="user"
                value="{% if let Some(user_filter) = user_filter %}{{ user_filter }}{% endif %}"
-               class="w-48 rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+               class="field w-48">
         <button type="submit"
                 class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
           Filter

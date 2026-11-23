@@ -48,12 +48,12 @@
         <div class="flex-1">
           <label for="add-buildpack" class="mb-1 block text-sm text-slate-400">Add buildpack</label>
           <input id="add-buildpack" type="text" name="buildpack" required placeholder="https://github.com/…"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                 class="field">
         </div>
         <div>
           <label for="add-index" class="mb-1 block text-sm text-slate-400">Position</label>
           <input id="add-index" type="number" name="index" min="1" max="1000" placeholder="last"
-                 class="w-24 rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                 class="field w-24">
         </div>
         <button type="submit"
                 class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
@@ -66,12 +66,12 @@
         <div class="flex-1">
           <label for="set-buildpack" class="mb-1 block text-sm text-slate-400">Set buildpack at position</label>
           <input id="set-buildpack" type="text" name="buildpack" required placeholder="https://github.com/…"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                 class="field">
         </div>
         <div>
           <label for="set-index" class="mb-1 block text-sm text-slate-400">Position</label>
           <input id="set-index" type="number" name="index" min="1" max="1000" value="1"
-                 class="w-24 rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                 class="field w-24">
         </div>
         <button type="submit"
                 class="app-action rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">
@@ -107,7 +107,7 @@
         <div>
           <label for="builder-selected" class="mb-1 block text-sm text-slate-400">Selected builder</label>
           <select id="builder-selected" name="value"
-                  class="w-48 rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                  class="field w-48">
             <option value="" {% if builder.selected.is_empty() %}selected{% endif %}>Auto</option>
             {% for builder_name in builders %}
             <option value="{{ builder_name }}" {% if builder.selected.as_str() == builder_name.as_str() %}selected{% endif %}>{{ builder_name }}</option>
@@ -126,7 +126,7 @@
         <div class="flex-1">
           <label for="builder-dir" class="mb-1 block text-sm text-slate-400">Build directory (blank clears)</label>
           <input id="builder-dir" type="text" name="value" value="{{ builder.build_dir }}" placeholder="/app/subdir"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                 class="field">
         </div>
         <button type="submit"
                 class="app-action rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">
@@ -179,7 +179,7 @@
       <div>
         <label for="scheduler-selected" class="mb-1 block text-sm text-slate-400">Scheduler</label>
         <select id="scheduler-selected" name="selected"
-                class="w-48 rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                class="field w-48">
           <option value="" {% if scheduler.selected.is_empty() %}selected{% endif %}>Auto (global default)</option>
           {% for scheduler_name in schedulers %}
           <option value="{{ scheduler_name }}" {% if scheduler.selected.as_str() == scheduler_name.as_str() %}selected{% endif %}>{{ scheduler_name }}</option>

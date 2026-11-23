@@ -48,7 +48,7 @@
       <div>
         <label for="ports" class="block text-xs font-medium text-slate-300">Host port or address:port</label>
         <input id="ports" name="ports" type="text" required placeholder="5432"
-               class="mt-1 block w-56 rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+               class="field mt-1 w-56">
       </div>
       <button type="submit"
               class="app-action rounded-md bg-slate-700 px-4 py-2 text-sm font-medium text-white hover:bg-slate-600">
@@ -80,7 +80,7 @@
     <div class="mt-3 flex items-center gap-2">
       <label for="dsn-masked" class="sr-only">Connection string (masked)</label>
       <input id="dsn-masked" type="text" readonly value="{{ masked }}"
-             class="w-full flex-1 rounded-md border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300">
+             class="field flex-1 font-mono text-xs text-slate-300">
       <button type="button" data-copy="dsn-masked" data-copy-label="Copy"
               class="rounded-md bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700">
         Copy
@@ -123,7 +123,7 @@
         <div>
           <label for="upgrade-image" class="mb-1 block text-sm text-slate-400">Image</label>
           <input id="upgrade-image" type="text" name="image" value="{{ upgrade_image }}" readonly
-                 class="w-full rounded-md border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-300">
+                 class="field font-mono text-slate-300">
           <p class="mt-1 text-xs text-slate-400">Changing repositories is not supported here; use the create form.</p>
         </div>
         <div>
@@ -132,7 +132,7 @@
                hx-get="/services/{{ plugin }}/{{ service }}/partials/upgrade-tags?image={{ upgrade_image|urlencode }}&current={{ upgrade_tag|urlencode }}"
                hx-target="#upgrade-version-field" hx-trigger="load" hx-swap="innerHTML">
             <input id="upgrade-version" type="text" name="image_version" value="{{ upgrade_tag }}"
-                   class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+                   class="field font-mono">
           </div>
         </div>
       </div>
@@ -142,12 +142,12 @@
           {% if has_stored_env %}
           <input id="upgrade-env" type="text" name="custom_env" value="" readonly
                  placeholder="Stored value hidden"
-                 class="w-full rounded-md border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-300">
+                 class="field font-mono text-slate-300">
           <input type="hidden" name="env_mode" value="stored">
           {% else %}
           <input id="upgrade-env" type="text" name="custom_env" value=""
                  placeholder="USER=alpha;HOST=beta"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+                 class="field font-mono">
           <input type="hidden" name="env_mode" value="replace">
           {% endif %}
         </div>
@@ -172,28 +172,28 @@
         <label for="upgrade-config" class="mb-1 block text-sm text-slate-400">Config options</label>
         <input id="upgrade-config" type="text" name="config_options" value="{{ info.config_options }}"
                placeholder="--shm-size=1g"
-               class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+               class="field font-mono">
       </div>
       <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label for="upgrade-shm" class="mb-1 block text-sm text-slate-400">Shared memory (blank keeps)</label>
           <input id="upgrade-shm" type="text" name="shm_size" placeholder="1g"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                 class="field">
         </div>
         <div>
           <label for="upgrade-initial-network" class="mb-1 block text-sm text-slate-400">Initial network</label>
           <input id="upgrade-initial-network" type="text" name="initial_network" value="{{ info.initial_network }}"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                 class="field">
         </div>
         <div>
           <label for="upgrade-post-create" class="mb-1 block text-sm text-slate-400">Post-create networks</label>
           <input id="upgrade-post-create" type="text" name="post_create_network" value="{{ info.post_create_network }}"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                 class="field">
         </div>
         <div>
           <label for="upgrade-post-start" class="mb-1 block text-sm text-slate-400">Post-start networks</label>
           <input id="upgrade-post-start" type="text" name="post_start_network" value="{{ info.post_start_network }}"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                 class="field">
         </div>
       </div>
       <label class="flex items-center gap-2 text-sm text-slate-300">
@@ -223,7 +223,7 @@
         <label for="clone-name" class="block text-xs font-medium text-slate-300">New service name</label>
         <input id="clone-name" name="name" type="text" required maxlength="64" pattern="[A-Za-z0-9_-]+"
                placeholder="cache-copy"
-               class="mt-1 block w-56 rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+               class="field mt-1 w-56">
       </div>
       <details class="rounded-md border border-slate-800 bg-slate-900/40 p-3">
         <summary class="cursor-pointer text-xs font-medium text-slate-300">Advanced options</summary>
@@ -232,23 +232,23 @@
             <div>
               <label for="clone-image" class="block text-xs font-medium text-slate-300">Image</label>
               <input id="clone-image" name="image" type="text" placeholder="redis"
-                     class="mt-1 block w-full rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+                     class="field mt-1">
             </div>
             <div>
               <label for="clone-image-version" class="block text-xs font-medium text-slate-300">Image version</label>
               <input id="clone-image-version" name="image_version" type="text" placeholder="7.4"
-                     class="mt-1 block w-full rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+                     class="field mt-1">
             </div>
           </div>
           <div>
             <label for="clone-custom-env" class="block text-xs font-medium text-slate-300">Environment variables</label>
             <input id="clone-custom-env" name="custom_env" type="text" placeholder="USER=alpha;HOST=beta"
-                   class="mt-1 block w-full rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+                   class="field mt-1">
           </div>
           <div>
             <label for="clone-config-options" class="block text-xs font-medium text-slate-300">Config options</label>
             <input id="clone-config-options" name="config_options" type="text" placeholder="--shm-size=1g"
-                   class="mt-1 block w-full rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+                   class="field mt-1">
           </div>
         </div>
       </details>

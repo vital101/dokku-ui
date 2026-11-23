@@ -1,6 +1,12 @@
 <div class="space-y-6">
-  <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
-    <h2 class="text-sm font-medium text-white">Environment variables</h2>
+  <div id="config-card" class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
+    <div class="flex items-center justify-between">
+      <h2 class="text-sm font-medium text-white">Environment variables</h2>
+      {% if can_manage %}
+      <a href="/apps/{{ name }}/config/edit"
+         class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">Edit</a>
+      {% endif %}
+    </div>
     {% if vars.is_empty() %}
     <p class="mt-4 text-sm text-slate-400">No environment variables set.</p>
     {% else %}
@@ -8,18 +14,27 @@
       <thead>
         <tr class="border-b border-slate-800 text-slate-400">
           <th class="py-2 pr-4 font-medium">Key</th>
-          <th class="py-2 font-medium">Value</th>
+          <th class="py-2 pr-4 font-medium">Value</th>
+          <th class="py-2 font-medium"></th>
         </tr>
       </thead>
       <tbody>
         {% for var in vars %}
         <tr class="border-b border-slate-800/50">
-          <td class="py-2 pr-4 font-mono text-white">{{ var.key }}</td>
-          <td class="py-2 font-mono text-slate-300">{{ var.value }}</td>
+          <td class="py-2 pr-4 align-top font-mono text-white">{{ var.key }}</td>
+          <td class="py-2 pr-4">
+            <input type="text" readonly id="env-value-{{ loop.index }}" value="{{ var.value }}"
+                   class="field w-full font-mono text-xs text-slate-200">
+          </td>
+          <td class="py-2">
+            <button type="button" data-copy="env-value-{{ loop.index }}" data-copy-label="Copy"
+                    class="rounded-md bg-slate-800 px-2 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700">Copy</button>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
     {% endif %}
+    <p class="mt-4 text-xs text-slate-400">Values are shown while your re-authentication window is active — reload the page to re-mask them.</p>
   </div>
 </div>

@@ -19,7 +19,7 @@
     <div>
       <label for="builder" class="block text-sm font-medium text-slate-300">Builder</label>
       <select id="builder" name="builder"
-              class="mt-1 block w-full rounded-md border-slate-700 bg-slate-800 text-white sm:text-sm">
+              class="field mt-1">
         <option value="" {% if builder.is_empty() %}selected{% endif %}>Auto (detect)</option>
         {% for builder_name in builders %}
         <option value="{{ builder_name }}" {% if builder.as_str() == builder_name.as_str() %}selected{% endif %}>{{ builder_name }}</option>
@@ -31,7 +31,7 @@
     <div>
       <label for="buildpacks" class="block text-sm font-medium text-slate-300">Buildpacks</label>
       <textarea id="buildpacks" name="buildpacks" rows="5"
-                class="mt-1 block w-full rounded-md border-slate-700 bg-slate-800 font-mono text-white placeholder-slate-500 sm:text-sm">{{ buildpacks }}</textarea>
+                class="field mt-1 font-mono">{{ buildpacks }}</textarea>
       <p class="mt-2 text-xs text-slate-400">
         One buildpack URL or path per line, applied in order. Buildpacks require the
         herokuish builder; blank means auto-detect.

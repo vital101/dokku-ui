@@ -1,5 +1,5 @@
 <div class="space-y-6">
-  <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
+  <div id="config-card" class="rounded-lg border border-slate-800 bg-slate-900/50 p-6">
     <div class="flex items-center justify-between">
       <h2 class="text-sm font-medium text-white">Environment variables</h2>
       {% if can_manage %}
@@ -29,7 +29,10 @@
     {% endif %}
     {% if can_manage %}
     <div class="mt-4 flex items-center gap-2">
-      <form method="post" action="/apps/{{ name }}/config/reveal" class="inline">
+      <form method="post" action="/apps/{{ name }}/config/reveal" class="inline"
+            hx-post="/apps/{{ name }}/config/reveal"
+            hx-target="#config-card"
+            hx-swap="outerHTML">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit"
                 class="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">

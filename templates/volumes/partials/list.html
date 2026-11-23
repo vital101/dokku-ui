@@ -12,7 +12,7 @@
       <div>
         <label for="mount-app" class="block text-xs font-medium text-slate-300">App</label>
         <select id="mount-app" name="app"
-                class="mt-1 block w-full rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+                class="field mt-1">
           {% for app in mountable_apps %}
           <option value="{{ app }}">{{ app }}</option>
           {% endfor %}
@@ -22,19 +22,19 @@
         <label for="mount-host" class="block text-xs font-medium text-slate-300">Host path or volume</label>
         <input id="mount-host" name="host" type="text" required
                placeholder="/var/lib/dokku/data/storage/my-app"
-               class="mt-1 block w-full rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+               class="field mt-1">
       </div>
       <div>
         <label for="mount-container" class="block text-xs font-medium text-slate-300">Container path</label>
         <input id="mount-container" name="container" type="text" required
                placeholder="/app/storage"
-               class="mt-1 block w-full rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+               class="field mt-1">
       </div>
       <div>
         <label for="mount-options" class="block text-xs font-medium text-slate-300">Options (optional)</label>
         <input id="mount-options" name="options" type="text"
                placeholder="ro,Z"
-               class="mt-1 block w-full rounded-md border border-slate-800 bg-slate-900 px-2 py-1.5 text-sm text-white">
+               class="field mt-1">
       </div>
       <div class="sm:col-span-2">
         <button type="submit"

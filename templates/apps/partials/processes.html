@@ -38,7 +38,7 @@
             {% if let Some(desired) = row.desired %}
               {% if row.process_type != "release" %}
               <input type="number" min="0" max="100" name="scale_{{ row.process_type }}" value="{{ desired }}"
-                     class="w-20 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
+                     class="field w-20">
               {% else %}
               <span class="text-slate-400">{{ desired }}</span>
               {% endif %}
@@ -149,27 +149,27 @@
       <div>
         <label class="block text-xs text-slate-400" for="limit-cpu-{{ resource.process_type }}">Limit CPU</label>
         <input id="limit-cpu-{{ resource.process_type }}" type="text" name="limit_cpu" value="{{ resource.limit_cpu }}"
-               class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
+               class="field">
       </div>
       <div>
         <label class="block text-xs text-slate-400" for="limit-memory-{{ resource.process_type }}">Limit memory</label>
         <input id="limit-memory-{{ resource.process_type }}" type="text" name="limit_memory" value="{{ resource.limit_memory }}"
-               class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
+               class="field">
       </div>
       <div>
         <label class="block text-xs text-slate-400" for="limit-swap-{{ resource.process_type }}">Limit swap</label>
         <input id="limit-swap-{{ resource.process_type }}" type="text" name="limit_memory_swap" value="{{ resource.limit_memory_swap }}"
-               class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
+               class="field">
       </div>
       <div>
         <label class="block text-xs text-slate-400" for="reserve-cpu-{{ resource.process_type }}">Reserve CPU</label>
         <input id="reserve-cpu-{{ resource.process_type }}" type="text" name="reserve_cpu" value="{{ resource.reserve_cpu }}"
-               class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
+               class="field">
       </div>
       <div>
         <label class="block text-xs text-slate-400" for="reserve-memory-{{ resource.process_type }}">Reserve memory</label>
         <input id="reserve-memory-{{ resource.process_type }}" type="text" name="reserve_memory" value="{{ resource.reserve_memory }}"
-               class="w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white">
+               class="field">
       </div>
       <div class="flex gap-2">
         <button type="submit" name="action" value="save"

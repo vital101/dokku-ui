@@ -77,7 +77,7 @@
       <div class="flex-1">
         <label for="service_key" class="mb-1 block text-sm text-slate-400">Service</label>
         <select id="service_key" name="service_key" required
-                class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white">
+                class="field">
           {% for service in available_services %}
           <option value="{{ service.plugin }}:{{ service.service }}">
             {{ service.plugin.display_name() }} / {{ service.service }}
@@ -103,7 +103,7 @@
       <div>
         <label for="plugin" class="mb-1 block text-sm text-slate-400">Plugin</label>
         <select id="plugin" name="plugin" required
-                class="rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white">
+                class="field">
           {% for plugin in plugins %}
           <option value="{{ plugin }}">{{ plugin.display_name() }}</option>
           {% endfor %}
@@ -112,7 +112,7 @@
       <div class="flex-1">
         <label for="service" class="mb-1 block text-sm text-slate-400">Service name</label>
         <input id="service" name="service" type="text" required maxlength="64" pattern="[A-Za-z0-9_-]+"
-               class="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500"
+               class="field"
                placeholder="my-db">
       </div>
       <button type="submit"

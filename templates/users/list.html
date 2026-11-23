@@ -16,12 +16,12 @@
     <div class="sm:col-span-2">
       <label for="new-email" class="mb-1 block text-sm font-medium text-slate-300">Email</label>
       <input id="new-email" name="email" type="email" required
-             class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none">
+             class="field">
     </div>
     <div>
       <label for="new-role" class="mb-1 block text-sm font-medium text-slate-300">Role</label>
       <select id="new-role" name="role"
-              class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-slate-500 focus:outline-none">
+              class="field">
         {% for role in roles %}
         <option value="{{ role.as_str() }}">{{ role.label() }}</option>
         {% endfor %}
@@ -30,12 +30,12 @@
     <div>
       <label for="new-password" class="mb-1 block text-sm font-medium text-slate-300">Password</label>
       <input id="new-password" name="password" type="password" required minlength="12"
-             class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none">
+             class="field">
     </div>
     <div class="sm:col-span-2">
       <label for="new-confirm" class="mb-1 block text-sm font-medium text-slate-300">Confirm password</label>
       <input id="new-confirm" name="confirm" type="password" required minlength="12"
-             class="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none">
+             class="field">
       <p class="mt-1 text-xs text-slate-400">At least 12 characters. Share it with the user out of band.</p>
     </div>
     <div class="flex items-end sm:col-span-2">
@@ -70,7 +70,7 @@
           <form method="post" action="/users/{{ user.id }}/role" class="flex items-center gap-2">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <select name="role"
-                    class="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white focus:border-slate-500 focus:outline-none">
+                    class="field">
               {% for role in roles %}
               <option value="{{ role.as_str() }}"{% if user.role.as_str() == role.as_str() %} selected{% endif %}>{{ role.label() }}</option>
               {% endfor %}

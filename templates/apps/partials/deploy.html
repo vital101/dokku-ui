@@ -9,7 +9,7 @@
     </p>
     <div class="mt-4 flex items-center gap-2">
       <input id="push-url" type="text" readonly value="{{ push_url }}"
-             class="w-full flex-1 rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-slate-200">
+             class="field flex-1 font-mono text-slate-200">
       <button type="button" data-copy="push-url" data-copy-label="Copy"
               class="rounded-md bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700">
         Copy
@@ -83,7 +83,7 @@
         </label>
         <input id="deploy-branch" type="text" name="deploy_branch" value="{{ git.deploy_branch }}"
                placeholder="{{ git.computed_deploy_branch }}"
-               class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+               class="field font-mono">
       </div>
       <button type="submit"
               class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
@@ -105,17 +105,17 @@
       <div class="lg:col-span-2">
         <label for="sync-repo" class="mb-1 block text-sm text-slate-400">Repository</label>
         <input id="sync-repo" type="text" name="repo" required placeholder="https://github.com/org/repo.git"
-               class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+               class="field font-mono">
       </div>
       <div>
         <label for="sync-ref" class="mb-1 block text-sm text-slate-400">Branch or ref</label>
         <input id="sync-ref" type="text" name="git_ref" placeholder="default branch"
-               class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+               class="field font-mono">
       </div>
       <div>
         <label for="sync-mode" class="mb-1 block text-sm text-slate-400">Build</label>
         <select id="sync-mode" name="build_mode"
-                class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                class="field">
           <option value="build-if-changes" selected>If changes</option>
           <option value="build">Always</option>
           <option value="no-build">Never</option>
@@ -144,7 +144,7 @@
         <div class="flex-1">
           <label for="from-image" class="mb-1 block text-sm text-slate-400">Image</label>
           <input id="from-image" type="text" name="image" required placeholder="ghcr.io/org/app:tag"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+                 class="field font-mono">
         </div>
         <button type="submit"
                 class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
@@ -163,7 +163,7 @@
         <div class="flex-1">
           <label for="from-archive" class="mb-1 block text-sm text-slate-400">Archive URL</label>
           <input id="from-archive" type="text" name="archive_url" required placeholder="https://example.com/app.tar.gz"
-                 class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+                 class="field font-mono">
         </div>
         <button type="submit"
                 class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
@@ -195,7 +195,7 @@
     </p>
     <div class="mt-4 flex items-center gap-2">
       <input id="webhook-url" type="text" readonly value="{{ webhook_url }}"
-             class="w-full flex-1 rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-slate-200">
+             class="field flex-1 font-mono text-slate-200">
       <button type="button" data-copy="webhook-url" data-copy-label="Copy"
               class="rounded-md bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700">
         Copy
@@ -209,18 +209,18 @@
         <label for="webhook-repo" class="mb-1 block text-sm text-slate-400">Repository</label>
         <input id="webhook-repo" type="text" name="repo" required placeholder="https://github.com/org/repo.git"
                value="{% if let Some(webhook) = webhook %}{{ webhook.repo }}{% endif %}"
-               class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+               class="field font-mono">
       </div>
       <div>
         <label for="webhook-branch" class="mb-1 block text-sm text-slate-400">Branch</label>
         <input id="webhook-branch" type="text" name="branch" required
                value="{% if let Some(webhook) = webhook %}{{ webhook.branch }}{% else %}main{% endif %}"
-               class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-sm text-white">
+               class="field font-mono">
       </div>
       <div>
         <label for="webhook-mode" class="mb-1 block text-sm text-slate-400">Build</label>
         <select id="webhook-mode" name="build_mode"
-                class="w-full rounded-md border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white">
+                class="field">
           <option value="build-if-changes" {% if let Some(webhook) = webhook %}{% if webhook.build_mode.as_str() == "build-if-changes" %}selected{% endif %}{% else %}selected{% endif %}>If changes</option>
           <option value="build" {% if let Some(webhook) = webhook %}{% if webhook.build_mode.as_str() == "build" %}selected{% endif %}{% endif %}>Always</option>
           <option value="no-build" {% if let Some(webhook) = webhook %}{% if webhook.build_mode.as_str() == "no-build" %}selected{% endif %}{% endif %}>Never</option>

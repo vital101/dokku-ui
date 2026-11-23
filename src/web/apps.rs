@@ -334,27 +334,42 @@ pub async fn config_partial(
         Err(err) => return error_fragment(&retry_url, &err.to_string()),
     };
     let csrf_token = ensure_csrf(&session).await?;
+    let can_manage = user.role.can_manage_apps();
+    // Within the re-auth window the tab shows the revealed card in place, so
+    // the redirect after `/reauth` lands on values already unmasked.
+    if reauth_valid_here(&session) {
+        return revealed_config_response(vars, &name, can_manage);
+    }
     render(&ConfigPartial {
         vars,
         name: &name,
         csrf_token: &csrf_token,
-        can_manage: user.role.can_manage_apps(),
+        can_manage,
     })
 }
 
 /// Reveals the config values under re-auth. Without a valid re-auth window the
-/// user is sent through `/reauth` first; with one, the unmasked table is
-/// returned (marked no-store so it never lingers in a cache).
+/// user is sent through `/reauth` first (an `HX-Redirect` for htmx requests so
+/// the styled page stays put); with one, the unmasked card is returned for
+/// htmx to swap into the panel (marked no-store so it never lingers in a
+/// cache).
 pub async fn config_reveal(
     state: web::Data<AppState>,
     session: Session,
+    req: HttpRequest,
     path: web::Path<String>,
     _form: CsrfForm<ActionForm>,
 ) -> Result<HttpResponse, AppError> {
     let name = path.into_inner();
-    current_user(&state, &session).await?;
+    let user = current_user(&state, &session).await?;
     if !reauth_valid_here(&session) {
-        return Ok(see_other(&format!("/reauth?next=/apps/{name}/config")));
+        let next = format!("/reauth?next=/apps/{name}/config");
+        if is_htmx(&req) {
+            let mut response = HttpResponse::Ok();
+            response.insert_header(("HX-Redirect", next));
+            return Ok(response.finish());
+        }
+        return Ok(see_other(&next));
     }
     let retry_url = partial_url(&name, "config", None);
     let (_snapshot, app) = match state.snapshot.resolve_app(&name).await {
@@ -366,7 +381,22 @@ pub async fn config_reveal(
         Err(err) => return error_fragment(&retry_url, &err.to_string()),
     };
     record_reveal(&state, &session, &name).await;
-    let page = ConfigRevealedPartial { vars };
+    revealed_config_response(vars, &name, user.role.can_manage_apps())
+}
+
+/// The revealed config card, always `no-store` — values must never linger in
+/// a cache. Rendered both by the htmx reveal swap and by the config partial
+/// while the re-auth window is active.
+fn revealed_config_response(
+    vars: Vec<EnvVar>,
+    name: &str,
+    can_manage: bool,
+) -> Result<HttpResponse, AppError> {
+    let page = ConfigRevealedPartial {
+        vars,
+        name,
+        can_manage,
+    };
     let mut response = render(&page)?;
     response.headers_mut().insert(
         actix_web::http::header::CACHE_CONTROL,
@@ -377,8 +407,10 @@ pub async fn config_reveal(
 
 #[derive(Template)]
 #[template(path = "apps/partials/config_revealed.html")]
-struct ConfigRevealedPartial {
+struct ConfigRevealedPartial<'a> {
     vars: Vec<EnvVar>,
+    name: &'a str,
+    can_manage: bool,
 }
 
 /// Records a `config.reveal` audit entry (best-effort, no lines).

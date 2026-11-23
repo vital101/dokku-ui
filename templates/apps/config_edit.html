@@ -12,7 +12,7 @@
     <form method="post" action="/apps/{{ name }}/config" class="mt-4 space-y-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <textarea name="env" rows="14" spellcheck="false"
-                class="w-full rounded-md border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-white">{{ env }}</textarea>
+                class="field font-mono text-xs">{{ env }}</textarea>
       <div class="flex items-center justify-end gap-2">
         <a href="/apps/{{ name }}/config"
            class="rounded-md bg-slate-800 px-3 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700">Cancel</a>

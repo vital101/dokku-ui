@@ -71,6 +71,16 @@
   color: #fff;
 }
 
+/* Shared form field: every text input, select, and textarea uses this so
+   they all render at the same height (matches the Resource limits fields on
+   the app Processes tab). Per-field utilities (w-24, font-mono, text-xs)
+   live in the utilities layer and override these. */
+@layer components {
+  .field {
+    @apply w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none;
+  }
+}
+
 .app-action {
   position: relative;
   display: inline-flex;
