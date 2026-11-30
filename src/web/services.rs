@@ -111,6 +111,13 @@ struct OverviewPartial<'a> {
     info: ServiceInfo,
     can_manage: bool,
     supports_upgrade: bool,
+    /// Whether the upgrade card may offer `--restart-apps`: false on the 1.x
+    /// bash generation, whose implementation calls the long-gone `ps_stop`
+    /// helper (the flag aborts the upgrade whenever a linked app exists).
+    supports_restart_apps: bool,
+    /// Whether omitting `--custom-env`/`--config-options` keeps the current
+    /// values (2.x) instead of clearing them (1.x); drives the card's copy.
+    preserves_settings: bool,
     upgrade_image: String,
     upgrade_tag: String,
     /// A UI-recorded row exists (distinguishes UI-managed from CLI-created).
@@ -338,7 +345,8 @@ pub async fn list_partial(
     let user = current_user(&state, &session).await?;
 
     let retry_url = format!("/services/{plugin}/partials/list");
-    match plugin_services(&*state.dokku, plugin).await {
+    let generation = state.capabilities.plugin_generation(plugin.as_str()).await;
+    match plugin_services(&*state.dokku, plugin, generation).await {
         Ok(services) => render(&ListPartial {
             plugin,
             services,
@@ -593,7 +601,10 @@ pub async fn overview_partial(
     let user = current_user(&state, &session).await?;
 
     let retry_url = format!("/services/{plugin}/{service}/partials/overview");
-    match crate::dokku::service_info(&*state.dokku, plugin.as_str(), service.as_str()).await {
+    let generation = state.capabilities.plugin_generation(plugin.as_str()).await;
+    match crate::dokku::service_info(&*state.dokku, plugin.as_str(), service.as_str(), generation)
+        .await
+    {
         Ok(Some(info)) => {
             let (upgrade_image, upgrade_tag) = split_image_ref(&info.version);
             let upgrade_tag = upgrade_tag.unwrap_or_default();
@@ -603,6 +614,22 @@ pub async fn overview_partial(
                 .await
                 .ok()
                 .flatten();
+            // The 2.x generation reports the custom env back, so a service
+            // configured outside this UI is adopted on first view instead of
+            // showing the "no custom env recorded" caution forever.
+            let stored_env = match stored_env {
+                Some(env) => Some(env),
+                None => match info.custom_env.as_deref().filter(|env| !env.is_empty()) {
+                    Some(env) => {
+                        let _ = state
+                            .service_image_config
+                            .put(plugin.as_str(), service.as_str(), env)
+                            .await;
+                        Some(env.to_owned())
+                    }
+                    None => None,
+                },
+            };
             let stored_env_present = stored_env.is_some();
             let has_stored_env = stored_env.as_deref().is_some_and(|env| !env.is_empty());
             let stored_env_count = stored_env
@@ -617,6 +644,8 @@ pub async fn overview_partial(
                 info,
                 can_manage: user.role.can_manage_apps(),
                 supports_upgrade: plugin.supports_upgrade(),
+                supports_restart_apps: generation.supports_restart_apps(),
+                preserves_settings: generation.preserves_unset_settings(),
                 upgrade_image,
                 upgrade_tag,
                 stored_env_present,
@@ -846,12 +875,18 @@ pub async fn upgrade(
     } else {
         opt(&form.custom_env).map(str::to_owned)
     };
+    // `--restart-apps` is only offered on the 2.x dokku-datastore generation:
+    // the 1.x bash implementation calls the `ps_stop` helper that the Go `ps`
+    // core plugin no longer provides, aborting the upgrade whenever a linked
+    // app exists. The checkbox is hidden there too; ignore it if it arrives.
+    let generation = state.capabilities.plugin_generation(plugin.as_str()).await;
+    let restart_apps = form.restart_apps.is_some() && generation.supports_restart_apps();
     let options = match ServiceUpgradeOptions::parse(
         opt(&form.image),
         opt(&form.image_version),
         custom_env.as_deref(),
         opt(&form.config_options),
-        form.restart_apps.is_some(),
+        restart_apps,
         opt(&form.shm_size),
         opt(&form.initial_network),
         opt(&form.post_create_network),
@@ -934,14 +969,23 @@ pub async fn dsn_reveal(
             "/reauth?next=/services/{plugin}/{service}"
         )));
     }
-    let info =
-        match crate::dokku::service_info(&*state.dokku, plugin.as_str(), service.as_str()).await {
+    let info = {
+        let generation = state.capabilities.plugin_generation(plugin.as_str()).await;
+        match crate::dokku::service_info(
+            &*state.dokku,
+            plugin.as_str(),
+            service.as_str(),
+            generation,
+        )
+        .await
+        {
             Ok(Some(info)) => info,
             Ok(None) => {
                 return error_fragment(&retry_url, "The service was not found.");
             }
             Err(err) => return error_fragment(&retry_url, &err.to_string()),
-        };
+        }
+    };
     let Some(dsn) = info.dsn else {
         return error_fragment(
             &retry_url,
@@ -1036,7 +1080,8 @@ pub async fn logs_partial(
 
     let num_lines = clamp_log_lines(query.get("lines").map(String::as_str));
     let retry_url = format!("/services/{plugin}/{service}/partials/logs?lines={num_lines}");
-    match service_logs(&*state.dokku, plugin, &service, num_lines).await {
+    let generation = state.capabilities.plugin_generation(plugin.as_str()).await;
+    match service_logs(&*state.dokku, plugin, &service, num_lines, generation).await {
         Ok(logs) => render(&LogsPartial {
             lines: logs.as_slice().to_vec(),
         }),
@@ -1073,11 +1118,13 @@ pub async fn log_stream(
         }
     }
 
+    let generation = state.capabilities.plugin_generation(plugin.as_str()).await;
     let command = DokkuCommand::ServiceLogs {
         plugin,
         service,
         num_lines: 200,
         follow: true,
+        generation,
     };
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     let client = state.dokku.clone();

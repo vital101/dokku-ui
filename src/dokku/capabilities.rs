@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tokio::sync::Mutex;
 
+use crate::domain::ServicePluginGeneration;
 use crate::domain::capabilities::{
     Capabilities, CapabilityFamily, parse_dokku_version, parse_help_supports_tail,
-    parse_plugin_names,
+    parse_plugin_names, parse_plugin_versions,
 };
 use crate::domain::command::DokkuCommand;
 use crate::storage::capabilities::{SqliteCapabilities, StoredCapabilities};
@@ -30,6 +31,11 @@ pub enum CapabilitiesError {
 struct CapabilitiesPayload {
     version: Option<String>,
     plugins: Vec<String>,
+    /// Plugin name -> `plugin:list` version. Absent on rows written before
+    /// the datastore-generation migration; such rows fall back to the bash
+    /// generation until the next probe rewrites them.
+    #[serde(default)]
+    plugin_versions: std::collections::BTreeMap<String, String>,
     log_sources: Vec<String>,
 }
 
@@ -39,6 +45,7 @@ fn payload_from(capabilities: &Capabilities) -> CapabilitiesPayload {
             .dokku_version
             .map(|version| version.to_string()),
         plugins: capabilities.enabled_plugins.clone(),
+        plugin_versions: capabilities.plugin_versions.clone(),
         log_sources: capabilities.log_sources.clone(),
     }
 }
@@ -50,6 +57,7 @@ fn capabilities_from(payload: &CapabilitiesPayload) -> Capabilities {
             .as_ref()
             .and_then(|raw| parse_dokku_version(raw)),
         enabled_plugins: payload.plugins.clone(),
+        plugin_versions: payload.plugin_versions.clone(),
         log_sources: payload.log_sources.clone(),
     }
 }
@@ -62,11 +70,14 @@ fn capabilities_from(payload: &CapabilitiesPayload) -> Capabilities {
 pub async fn probe_capabilities(client: &dyn DokkuClient) -> Result<Capabilities, DokkuError> {
     let output = client.exec(&DokkuCommand::DokkuVersion).await?;
     let dokku_version = parse_dokku_version(&output.stdout);
-    let enabled_plugins = client
-        .exec(&DokkuCommand::PluginList)
-        .await
-        .ok()
+    let plugin_list = client.exec(&DokkuCommand::PluginList).await.ok();
+    let enabled_plugins = plugin_list
+        .as_ref()
         .map(|output| parse_plugin_names(&output.stdout))
+        .unwrap_or_default();
+    let plugin_versions = plugin_list
+        .as_ref()
+        .map(|output| parse_plugin_versions(&output.stdout))
         .unwrap_or_default();
 
     let mut log_sources = Vec::new();
@@ -90,6 +101,7 @@ pub async fn probe_capabilities(client: &dyn DokkuClient) -> Result<Capabilities
     Ok(Capabilities {
         dokku_version,
         enabled_plugins,
+        plugin_versions,
         log_sources,
     })
 }
@@ -130,6 +142,16 @@ impl CapabilitiesStore {
                 None
             }
         }
+    }
+
+    /// The datastore plugin generation from the shared row. Absent probe data
+    /// (cold start, corrupt row) fails safe to the bash generation, which is
+    /// the shape the commands were originally built against.
+    pub async fn plugin_generation(&self, plugin: &str) -> ServicePluginGeneration {
+        self.current()
+            .await
+            .map(|capabilities| capabilities.plugin_generation(plugin))
+            .unwrap_or_default()
     }
 
     /// Cold-start path: serve the shared row if any container has published
@@ -270,8 +292,37 @@ mod tests {
         assert!(caps.enabled_plugins.contains(&"redis".into()));
         assert!(caps.enabled_plugins.contains(&"00_dokku-standard".into()));
         assert_eq!(
+            caps.plugin_versions.get("redis").map(String::as_str),
+            Some("1.42.1")
+        );
+        assert_eq!(
+            caps.plugin_generation("redis"),
+            ServicePluginGeneration::Bash
+        );
+        assert_eq!(
             caps.log_sources,
             vec!["logs", "nginx:access-logs", "nginx:error-logs"]
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_reads_the_datastore_generation_from_plugin_versions() {
+        let plugin_list = "  apps 0.38.4 enabled dokku core apps plugin\n  redis 2.7.0 enabled dokku redis service plugin\n  postgres 1.36.4 enabled dokku postgres service plugin\n";
+        let client =
+            probed_client().stub(DokkuCommand::PluginList, Ok(DokkuOutput::ok(plugin_list)));
+        let caps = probe_capabilities(&client).await.expect("probe");
+        assert_eq!(
+            caps.plugin_generation("redis"),
+            ServicePluginGeneration::Datastore
+        );
+        assert_eq!(
+            caps.plugin_generation("postgres"),
+            ServicePluginGeneration::Bash
+        );
+        assert_eq!(
+            caps.plugin_generation("mongo"),
+            ServicePluginGeneration::Bash,
+            "a plugin missing from the probe fails safe"
         );
     }
 
@@ -347,6 +398,11 @@ mod tests {
         assert_eq!(
             second.dokku_version.map(|version| version.to_string()),
             Some("0.38.4".to_owned())
+        );
+        assert_eq!(
+            second.plugin_versions.get("redis").map(String::as_str),
+            Some("1.42.1"),
+            "plugin versions survive the shared-row round trip"
         );
     }
 

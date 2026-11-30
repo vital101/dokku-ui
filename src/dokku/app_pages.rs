@@ -1,8 +1,9 @@
 use crate::domain::AppName;
+use crate::domain::ServicePluginGeneration;
 use crate::domain::command::DokkuCommand;
 use crate::domain::parse::{
     parse_config_show, parse_domains_detail, parse_logs, parse_ps_inspect, parse_ps_scale,
-    parse_resource_report, parse_service_info,
+    parse_resource_report, parse_service_info, parse_service_info_json,
 };
 use crate::domain::types::{
     ContainerDetails, EnvVar, LogLines, ResourceReport, ScaleEntry, ServiceInfo, ServiceLink,
@@ -73,20 +74,33 @@ pub async fn app_service_links(client: &dyn DokkuClient, app: AppName) -> Option
     super::snapshot::fetch_service_links(client, &app, plugins.as_deref()).await
 }
 
-/// Fetches `<plugin>:info <service> --format json`. A response that does not
-/// parse yields `None` (the caller renders an unknown-status card).
+/// Fetches `<plugin>:info <service>`, as `--format json` on the 2.x
+/// `dokku-datastore` generation and as the plain-text report on the 1.x bash
+/// generation. A response that does not parse yields `None` (the caller
+/// renders an unknown-status card).
 pub async fn service_info(
     client: &dyn DokkuClient,
     plugin: &str,
     service: &str,
+    generation: ServicePluginGeneration,
 ) -> Result<Option<ServiceInfo>, DokkuError> {
     let output = client
         .exec(&DokkuCommand::ServiceInfo {
             plugin: plugin.to_owned(),
             service: service.to_owned(),
+            generation,
         })
         .await?;
-    Ok(parse_service_info(&output.stdout, plugin, service))
+    Ok(match generation {
+        ServicePluginGeneration::Bash => parse_service_info(&output.stdout, plugin, service),
+        // A 2.x host whose report could not be decoded still falls back to
+        // the text table, so a format surprise degrades instead of blanking
+        // the page.
+        ServicePluginGeneration::Datastore => {
+            parse_service_info_json(&output.stdout, plugin, service)
+                .or_else(|| parse_service_info(&output.stdout, plugin, service))
+        }
+    })
 }
 
 #[cfg(test)]
@@ -249,18 +263,52 @@ mod tests {
             DokkuCommand::ServiceInfo {
                 plugin: "redis".into(),
                 service: "candid".into(),
+                generation: crate::domain::ServicePluginGeneration::Bash,
             },
             Ok(DokkuOutput::ok(REDIS_INFO)),
         );
 
-        let info = service_info(&client, "redis", "candid")
-            .await
-            .expect("fetch")
-            .expect("parsed");
+        let info = service_info(
+            &client,
+            "redis",
+            "candid",
+            crate::domain::ServicePluginGeneration::Bash,
+        )
+        .await
+        .expect("fetch")
+        .expect("parsed");
         assert_eq!(info.service, "candid");
         assert_eq!(info.status, "running");
         assert_eq!(info.version, "redis:7.2.4");
         assert_eq!(info.linked_apps, vec!["candid"]);
+    }
+
+    #[tokio::test]
+    async fn service_info_reads_the_datastore_json_report() {
+        const REDIS_INFO_JSON: &str = include_str!("../../tests/fixtures/redis_info_2x.json");
+        let client = MockClient::new().stub(
+            DokkuCommand::ServiceInfo {
+                plugin: "redis".into(),
+                service: "candid".into(),
+                generation: crate::domain::ServicePluginGeneration::Datastore,
+            },
+            Ok(DokkuOutput::ok(REDIS_INFO_JSON)),
+        );
+
+        let info = service_info(
+            &client,
+            "redis",
+            "candid",
+            crate::domain::ServicePluginGeneration::Datastore,
+        )
+        .await
+        .expect("fetch")
+        .expect("parsed");
+        assert_eq!(info.status, "running");
+        assert_eq!(info.version, "redis:8.12.0");
+        assert_eq!(info.config_options, "--maxmemory 256mb");
+        assert_eq!(info.custom_env.as_deref(), Some("TZ=UTC;LANG=C.UTF-8"));
+        assert!(info.masked_dsn().expect("dsn").contains('@'));
     }
 
     #[tokio::test]
@@ -269,14 +317,20 @@ mod tests {
             DokkuCommand::ServiceInfo {
                 plugin: "redis".into(),
                 service: "cache".into(),
+                generation: crate::domain::ServicePluginGeneration::Bash,
             },
             Ok(DokkuOutput::ok("nonsense")),
         );
 
         assert_eq!(
-            service_info(&client, "redis", "cache")
-                .await
-                .expect("fetch"),
+            service_info(
+                &client,
+                "redis",
+                "cache",
+                crate::domain::ServicePluginGeneration::Bash
+            )
+            .await
+            .expect("fetch"),
             None
         );
     }

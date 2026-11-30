@@ -170,9 +170,15 @@
         </p>
         {% else %}
         <p class="mt-1 text-xs text-amber-400">
+          {% if preserves_settings %}
+          No custom env is recorded for this service. Leaving this blank keeps the
+          service's current env — the 2.x generation preserves settings unless a flag
+          replaces them.
+          {% else %}
           No custom env is recorded for this service. If it was configured outside this UI,
           re-enter it here — leaving this blank omits --custom-env, which clears the env
           on this plugin generation.
+          {% endif %}
         </p>
         {% endif %}
       </div>
@@ -183,12 +189,16 @@
                class="field font-mono">
         {% if info.config_options.is_empty() %}
         <p class="mt-1 text-xs text-amber-400">
+          {% if preserves_settings %}
+          None are currently set. Leaving this blank keeps the service's current config options.
+          {% else %}
           None are currently set. Leaving this blank omits --config-options,
           which clears any existing config options on this plugin generation.
+          {% endif %}
         </p>
         {% else %}
         <p class="mt-1 text-xs text-slate-400">
-          Currently set (shown above). Edit to change; blank clears them.
+          Currently set (shown above). Edit to change; blank {% if preserves_settings %}keeps them{% else %}clears them{% endif %}.
         </p>
         {% endif %}
       </div>
@@ -228,11 +238,17 @@
           {% endif %}
         </div>
       </div>
+      {% if supports_restart_apps %}
       <label class="flex items-center gap-2 text-sm text-slate-300">
         <input type="checkbox" name="restart_apps" value="true"
                class="size-4 rounded border-slate-700 bg-slate-900">
-        Restart linked apps (brief downtime)
+        Stop and start linked apps around the upgrade (brief downtime)
       </label>
+      <p class="text-xs text-slate-400">
+        Required for upgrades that migrate the data to a new major version; safe to leave
+        unchecked for a tag bump within the same major version.
+      </p>
+      {% endif %}
       <button type="submit"
               class="app-action rounded-md bg-blue-600 px-4 py-2 text-sm font-medium on-accent hover:bg-blue-700">
         <span class="app-action-label">Upgrade image</span>

@@ -1,10 +1,19 @@
-//! Advanced `<plugin>:upgrade` options, source-verified against the installed
+//! Advanced `<plugin>:upgrade` options, source-verified against the 1.x bash
 //! datastore-plugin generation (`redis:upgrade` 1.42.1, `postgres:upgrade`
-//! 1.36.4, `mysql:upgrade` 1.44.3, `mongo:upgrade` 1.40.4). Reuses the
+//! 1.36.4, `mysql:upgrade` 1.44.3, `mongo:upgrade` 1.40.4) and the 2.x
+//! `dokku-datastore` generation (`redis:upgrade` 2.7.0). Reuses the
 //! create-option validators for `--image`/`--image-version`/`--custom-env`/
 //! `--config-options` and adds `--restart-apps`, `--shm-size`, and the three
 //! network flags. Every value is normalized to `None` when blank and validated
 //! to survive the SSH argv re-split.
+//!
+//! `--restart-apps` is a bare boolean on the 2.x generation. The 1.x
+//! generation documents it as a value flag, but its implementation calls the
+//! `ps_stop` bash helper that the Go `ps` core plugin no longer provides, so
+//! `redis:upgrade --restart-apps true` aborts whenever a linked app exists.
+//! The upgrade handler only sets [`ServiceUpgradeOptions::restart_apps`] for
+//! hosts running the 2.x generation; see
+//! [`crate::domain::ServicePluginGeneration::supports_restart_apps`].
 
 use serde::{Deserialize, Serialize};
 
@@ -96,9 +105,6 @@ impl ServiceUpgradeOptions {
         if let Some(config_options) = &self.base.config_options {
             push("--config-options", config_options);
         }
-        if self.restart_apps {
-            push("--restart-apps", "true");
-        }
         if let Some(shm) = &self.shm_size {
             push("--shm-size", shm);
         }
@@ -110,6 +116,14 @@ impl ServiceUpgradeOptions {
         }
         if let Some(network) = &self.post_start_network {
             push("--post-start-network", network);
+        }
+        // Last so the value-pair closure above can own `flags` for its
+        // lifetime. Bare boolean: the 2.x `dokku-datastore` generation takes
+        // no value. The 1.x generation's value form is never emitted because
+        // the upgrade handler gates the option on the generation (its
+        // implementation calls the long-gone `ps_stop` helper).
+        if self.restart_apps {
+            flags.push("--restart-apps".to_owned());
         }
         flags
     }
@@ -191,8 +205,6 @@ mod tests {
                 "USER=alpha;HOST=beta",
                 "--config-options",
                 "--log-level=debug",
-                "--restart-apps",
-                "true",
                 "--shm-size",
                 "1g",
                 "--initial-network",
@@ -201,6 +213,7 @@ mod tests {
                 "post-create,other",
                 "--post-start-network",
                 "post-start",
+                "--restart-apps",
             ]
         );
         assert_eq!(options.redaction_fragments(), vec!["alpha", "beta"]);

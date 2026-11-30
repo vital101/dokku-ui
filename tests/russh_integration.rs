@@ -505,6 +505,7 @@ async fn service_logs_preserves_the_empty_positional_flag() {
             service: dokku_ui::domain::ServiceName::try_from("candid").expect("service"),
             num_lines: 200,
             follow: false,
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         })
         .await
         .expect("service logs succeed");

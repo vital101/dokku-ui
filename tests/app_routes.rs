@@ -1863,6 +1863,7 @@ async fn services_partial_renders_linked_service_details() {
             DokkuCommand::ServiceInfo {
                 plugin: "postgres".into(),
                 service: "roboswarm-db".into(),
+                generation: dokku_ui::domain::ServicePluginGeneration::Bash,
             },
             Ok(DokkuOutput::ok(POSTGRES_INFO_FIXTURE)),
         );
@@ -1957,6 +1958,7 @@ async fn services_degrades_to_unknown_status_when_info_fails() {
             DokkuCommand::ServiceInfo {
                 plugin: "postgres".into(),
                 service: "roboswarm-db".into(),
+                generation: dokku_ui::domain::ServicePluginGeneration::Bash,
             },
             Err(exit_error(1, "boom")),
         );

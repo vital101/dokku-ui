@@ -15,10 +15,21 @@ domain parsers' unit tests and the `MockClient` integration suite.
 
 > **Installed plugin/dokku versions matter.** The App Detail fixtures were
 > captured from the host above (dokku 0.38.4, redis 1.42.1, postgres 1.36.4).
-> These versions do **not** support `--format json` on `ps:scale` or on the
-> service `<plugin>:info` commands (the current dokku.com docs describe a newer
-> release), so both are parsed from their **plain-text** reports. Commands and
-> argv live in `src/domain/command.rs`, in lockstep with the parsers.
+> dokku 0.38.4 does **not** support `--format json` on `ps:scale`, so that
+> report is parsed from its **plain-text** output. The service `<plugin>:info`
+> commands depend on the plugin generation: the 1.x bash generation (redis
+> 1.42.1, postgres 1.36.4) only prints a text table, while the 2.x
+> `dokku-datastore` generation (redis/postgres/mysql/mongo 2.7.0) answers
+> `--format json`. The UI derives the generation from the `plugin:list`
+> version column (`2.0.0`+) and picks the argv + parser together; a missing or
+> unparseable version fails safe to the 1.x shapes. Commands and argv live in
+> `src/domain/command.rs`, in lockstep with the parsers.
+>
+> **The 1.x `--restart-apps` flag is broken on dokku 0.38.x**: its
+> `subcommands/upgrade` calls the `ps_stop` bash helper, which the Go `ps`
+> core plugin no longer defines, so the upgrade aborts with
+> `ps_stop: command not found` whenever a linked app exists. The upgrade card
+> only offers the flag on the 2.x generation, where it is a bare boolean.
 >
 > Service fixture DSNs contain credentials on the live host and are **redacted
 > to `XXXXXX`** here. The parser now reads the `Dsn` line into `ServiceInfo`
@@ -26,7 +37,9 @@ domain parsers' unit tests and the `MockClient` integration suite.
 > the UI masks it by default (`scheme://••••••••@host/…`) and only the
 > re-authenticated reveal endpoint emits it, with `Cache-Control: no-store`
 > and an audit entry. A test asserts the masked form renders and the stored
-> password never does.
+> password never does. The 2.x `<plugin>:info --custom-env` value is treated
+> the same way: parsed server-side for the `service_image_config` backfill and
+> reveal flow, never serialized or logged.
 >
 > **Synthetic fixtures:** the service-list, service-log and
 > `storage_report_empty.txt` fixtures (`*_list.txt`, `redis_logs.txt`,
@@ -88,12 +101,14 @@ domain parsers' unit tests and the `MockClient` integration suite.
 | `ps_inspect.json` | `dokku ps:inspect <app>` | Sanitized `docker inspect` array. Real-host keys confirmed: `Id`, `Name`, `Config.Image`, `State.{Status,StartedAt,RestartCount,OOMKilled,ExitCode}`. Fixture body is representative (trimmed). |
 | `resource_report.txt` | `dokku resource:report <app>` | Indented `web limit memory: 1024` / `web reservation cpu:` lines (synthetic populated case). Parser keeps cpu/memory/memory-swap limits + cpu/memory reservations; ignores network/GPU. |
 | `resource_report_empty.txt` | `dokku resource:report <app>` | Real capture for an app with no limits: the header line only. |
-| `redis_info.txt` | `dokku redis:info <service>` | Plain-text report (real capture, DSN redacted): `Status`, `Version` (`redis:7.2.4`), `Exposed ports` (`-` when unset), `Internal ip` (often empty), `Id`, `Links` (apps). **No `--format json` on 1.42.1.** |
+| `redis_info.txt` | `dokku redis:info <service>` | 1.x generation plain-text report (real capture, DSN redacted): `Status`, `Version` (`redis:7.2.4`), `Exposed ports` (`-` when unset), `Internal ip` (often empty), `Id`, `Links` (apps). The 1.x plugin has **no `--format json`**. |
+| `redis_info_2x.json` | `dokku redis:info <service> --format json` | **Synthetic, source-verified** against dokku/dokku-datastore (`commands/info.go` + `internal/info.go` `InfoKeys`): one JSON object keyed by the info flag names (`status`, `version`, `dsn`, `config-options`, `custom-env`, `image`/`image-version`, `links`, …). Covers the rich-value branches. The parser also accepts `--`-prefixed keys, JSON-lines, and an array, so a helper format tweak degrades instead of blanking the page. |
+| `redis_info_2x_candid.json` | `dokku redis:info candid --format json` | **Real capture (2026-11-30, dokku 0.38.34, dokku-redis 2.7.0; DSN redacted to `XXXXXX`)**. Locks the actual key set and values: `version` is the running container (`redis:7.2.4`) while `image-version` is the recorded target (`8.12.0`, committed by the failed 1.x upgrade before it aborted); `exposed-ports` prints `-`; `custom-env`/`config-options` print empty. |
 | `postgres_info.txt` | `dokku postgres:info <service>` | Same format (real capture, DSN redacted); shows `Exposed ports: 5432->15432`. |
-| `redis_list.txt` | `dokku redis:list` | Synthetic (source-verified): `=====> Redis services` banner + one bare service name per line. The installed plugin generation prints **no status/version columns**; `parse_service_list` skips banners and `!` warnings and validates the name charset. |
+| `redis_list.txt` | `dokku redis:list` | Synthetic (source-verified): `=====> Redis services` banner + one bare service name per line. Both generations print **no status/version columns** — the 2.x `dokku-datastore` table helper prints the header and each row (a bare name) verbatim. `parse_service_list` skips banners and `!` warnings and validates the name charset. |
 | `postgres_list.txt`, `mysql_list.txt`, `mongo_list.txt` | `dokku <plugin>:list` | Same shape for the other service plugins (synthetic). |
 | `service_list_empty.txt` | `dokku redis:list` | Synthetic empty listing: ` !     There are no Redis services` warning line only. |
-| `redis_logs.txt` | `dokku redis:logs candid '' 200` | Synthetic log tail. The installed plugin takes the follow flag as `$2` and the line count as `$3`, so the argv carries an explicit empty string that `russh_client::shell_command` quotes to preserve it. |
+| `redis_logs.txt` | `dokku redis:logs candid '' 200` (1.x) | Synthetic log tail. The 1.x plugin takes the follow flag as `$2` and the line count as `$3`, so the argv carries an explicit empty string that `russh_client::shell_command` quotes to preserve it. The 2.x argv is `redis:logs <svc> --tail=<n>` when following (only the `=` form takes a value; the flag's presence requests the follow) and the bare command for a snapshot, which is the binary's 100-line default. |
 | `storage_report.txt` | `dokku storage:report` (no app) | Real capture (2026-10-04, 14 apps): one `=====> <app> storage information` section per app with `Storage build/deploy/run mounts: -v host:container[:opts]` lines. Only these three keys exist on 0.38.4 (the dotted `attachment.N.*` keys are newer). `parse_storage_report` merges phases per mount. |
 | `storage_report_empty.txt` | `dokku storage:report` | Synthetic: an app with the three mount lines all empty. |
 | `redis_stats.txt` | `dokku redis:enter candid sh -c '<stats script>'` | Real capture (2026-10-04). The plugin prints a `-----> Filesystem changes may not persist…` banner first; then the fixed script's `key=value` lines: host `/proc/meminfo`, cgroup v2 `memory.current`/`memory.max` (`max` = unlimited), `memory.stat` inactive_file, `cpu.stat` sampled twice over ~1s, `nproc`, `du`/`df` of the data dir. |
@@ -134,4 +149,13 @@ When dokku output drifts (after a host upgrade), re-capture with the exact
 argv built by `src/domain/command.rs` and refresh the fixtures; the parsers
 are tolerant (unknown keys ignored, empty/`-` values treated as unset) so minor
 additions should not break anything. If a plugin upgrade adds `--format json`,
-prefer switching the command + parser together and re-capturing.
+prefer switching the command + parser together and re-capturing — the 2.x
+datastore generation's `info --format json` is already wired that way through
+the generation switch.
+
+When a datastore plugin moves from the 1.x bash line to 2.x
+`dokku-datastore`, `plugin:update` changes that family's argv shapes
+immediately: the `plugin:list` probe reports the new version on its next
+refresh (the generation is derived from it), so the UI follows within one
+capability-refresh interval. The smoke tests (`-- --ignored`) and a manual
+walk of list/info/logs/stats/upgrade are the rollout gate.

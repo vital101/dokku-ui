@@ -71,7 +71,9 @@ pub use resource::{is_valid_process_type, is_valid_resource_value};
 pub use scheduler::{SCHEDULERS, is_valid_scheduler};
 pub use service_create::{ServiceCreateOptions, ServiceCreateOptionsError};
 pub use service_name::{ServiceName, ServiceNameError};
-pub use service_plugin::{SERVICE_PLUGINS, ServicePlugin, ServicePluginError};
+pub use service_plugin::{
+    SERVICE_PLUGINS, ServicePlugin, ServicePluginError, ServicePluginGeneration,
+};
 pub use service_upgrade::{ServiceUpgradeOptions, ServiceUpgradeOptionsError};
 pub use ssh_key::{is_valid_public_key, is_valid_ssh_key_name};
 pub use storage_entry::{StorageEntryName, StorageEntryNameError, is_valid_volume_container_path};

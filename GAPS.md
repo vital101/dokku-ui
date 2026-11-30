@@ -20,8 +20,9 @@ webhooks, multi-server, reverse-proxy auth, operating).
    therefore reachable via a small host helper rather than permanently
    divergent. No host.sock / docker.sock dependency is introduced into the
    app itself; helpers are invoked over the existing SSH seam.
-3. **Target host stays on dokku 0.38.4** (redis 1.42.1, postgres 1.36.4).
-   Newer-dokku-only commands are handled with a reusable **capability
+3. **Target host stays on dokku 0.38.4** (1.x datastore plugins; 2.x
+   `dokku-datastore` supported since 0.35.0). Newer-dokku-only commands are
+   handled with a reusable **capability
    detection framework** (see below) instead of per-feature version checks.
    Features whose commands do not exist on 0.38.4 and cannot be shimmed by the
    host helper are capability-gated (hidden with an explanatory state).
@@ -117,7 +118,7 @@ webhooks, multi-server, reverse-proxy auth, operating).
 | Self-service password change | ✅ | ✅ | Current-password verification + policy |
 | Password reset links | ✅ | ✅ | Admin-generated one-time link (24h, single-use) built from the instance public URL; only the SHA-256 hash is stored, link pages are `no-store`, and both a reset and a self-service change revoke the user's other sessions |
 | Queued-job toasts / "deleting" states | ✅ | ✅ | Durable per-user toasts (P0) + dashboard "deleting…" badge from in-flight destroy runs |
-| Advanced service create (image/version, env, extra args) | ✅ | ✅ | 1.x plugin flags `--image`/`--image-version`/`--custom-env`/`--config-options`; env values redacted |
+| Advanced service create (image/version, env, extra args) | ✅ | ✅ | Generation-aware plugin flags `--image`/`--image-version`/`--custom-env`/`--config-options` (1.x and 2.x `dokku-datastore`); env values redacted |
 | Instance settings (public URL, login banner, app filter, TTLs) | ✅ | ✅ | Admin `/settings` page persisted in shared SQLite; TTL overrides applied at prune time |
 
 ### TLS, proxy, logs, builds, activity
@@ -146,7 +147,7 @@ webhooks, multi-server, reverse-proxy auth, operating).
 |---|---|---|---|
 | Service lifecycle + link/unlink | ✅ | ✅ | Destroy is blocked while apps are linked at enqueue time **and** re-checked in the executor (fail-closed when the check errors) |
 | Service create advanced options (image/tag, env, extra args) | ✅ | ✅ | `--image`/`--image-version`/`--custom-env`/`--config-options`, source-verified against the installed 1.x plugin generation |
-| Service image upgrade | ✅ | ✅ | "Change image" card on the service Overview: `<plugin>:upgrade` + lazy version dropdown from Docker Hub tags cached in SQLite (two- and three-component schemes); env/config options are resubmitted (the plugin clears them on omission), custom env is tracked locally and masked until a re-auth reveal |
+| Service image upgrade | ✅ | ✅ | "Change image" card on the service Overview: `<plugin>:upgrade` + lazy version dropdown from Docker Hub tags cached in SQLite (two- and three-component schemes); env/config options are resubmitted (the 1.x plugin clears them on omission) and custom env is backfilled from 2.x `info`, masked until a re-auth reveal; `--restart-apps` only on 2.x (the 1.x implementation is broken against dokku 0.38.x) |
 | Connection string / credential reveal | ✅ | ✅ | Policy reversed (P4): DSN parsed, masked by default, re-auth-gated reveal with `no-store` + audit; never in run lines |
 | Service Activity tab | ✅ | ✅ | `/services/{plugin}/{service}/activity` |
 | Datastore plugin coverage | ✅ 12 | 18 official plugins | Full dokku-org set (postgres/mysql/redis/mongo/mariadb/memcached/rabbitmq/clickhouse/couchdb/elasticsearch/nats/solr); sidebar is capability-driven. Pro also names community plugins (influxdb, neo4j, rsync, vault) — catalog additions when needed |
@@ -380,9 +381,10 @@ All P0 workstreams are landed and green (`make test`, `make lint`,
   unchanged; the UI does not (yet) hide every mutation control for viewers —
   the server-side 403 is authoritative.
 - **Advanced service create**: `ServiceCreateOptions` (pure,
-  `src/domain/service_create.rs`) with source-verified 1.x plugin flags —
+  `src/domain/service_create.rs`) with source-verified plugin flags —
   `--image`, `--image-version`, `--custom-env "K=V;K=V"`,
-  `--config-options "--flag value"` — validated for the SSH argv re-split
+  `--config-options "--flag value"` — kept by both the 1.x bash line and the
+  2.x `dokku-datastore` generation, validated for the SSH argv re-split
   (single-line, quote-free) and re-checked at job rehydration. Custom-env
   values join `JobPayload.redactions`.
 - **Datastore coverage 4 → 8**: catalog adds `mariadb`, `memcached`,

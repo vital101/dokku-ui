@@ -5,7 +5,7 @@ use crate::domain::git::GitBuildMode;
 use crate::domain::mount_spec::MountSpec;
 use crate::domain::service_create::ServiceCreateOptions;
 use crate::domain::service_name::ServiceName;
-use crate::domain::service_plugin::ServicePlugin;
+use crate::domain::service_plugin::{ServicePlugin, ServicePluginGeneration};
 use crate::domain::service_upgrade::ServiceUpgradeOptions;
 use crate::domain::storage_entry::StorageEntryName;
 use crate::domain::types::{EnvVar, ScaleEntry};
@@ -195,6 +195,10 @@ pub enum DokkuCommand {
     ServiceInfo {
         plugin: String,
         service: String,
+        /// Selects the report format: the 1.x bash generation has no
+        /// machine-readable output, the 2.x `dokku-datastore` generation
+        /// answers `--format json`.
+        generation: ServicePluginGeneration,
     },
     ServiceList {
         plugin: ServicePlugin,
@@ -247,6 +251,11 @@ pub enum DokkuCommand {
         /// `true` passes the plugin's `-t`/`--tail` follow flag, streaming the
         /// container logs over SSE.
         follow: bool,
+        /// Selects the argv shape: the 1.x bash generation takes the follow
+        /// flag as the second positional argument and the line count third;
+        /// the 2.x generation parses `--tail[=<n>]` and only follows when the
+        /// flag is present.
+        generation: ServicePluginGeneration,
     },
     ServiceExpose {
         plugin: ServicePlugin,
@@ -661,8 +670,19 @@ impl DokkuCommand {
                 process_type.clone(),
                 app.as_str().into(),
             ],
-            DokkuCommand::ServiceInfo { plugin, service } => {
-                vec![format!("{plugin}:info"), service.clone()]
+            DokkuCommand::ServiceInfo {
+                plugin,
+                service,
+                generation,
+            } => {
+                let mut argv = vec![format!("{plugin}:info"), service.clone()];
+                // The 2.x `dokku-datastore` generation answers a machine
+                // report; the 1.x bash generation only prints its text table.
+                if *generation == ServicePluginGeneration::Datastore {
+                    argv.push("--format".into());
+                    argv.push("json".into());
+                }
+                argv
             }
             DokkuCommand::ServiceList { plugin } => vec![format!("{plugin}:list")],
             DokkuCommand::ServiceCreate {
@@ -733,22 +753,39 @@ impl DokkuCommand {
                 service,
                 num_lines,
                 follow,
-            } => vec![
-                format!("{plugin}:logs"),
-                service.as_str().into(),
-                // This plugin generation takes the tail count as the third
-                // positional argument with the (optional) follow flag second,
-                // so the flag slot must be an explicit empty string when not
-                // following: `dokku redis:logs svc '' 200` ->
-                // `docker logs --tail 200`. Following passes `--tail` (or
-                // `-t`), which the plugin translates to `--follow`.
-                if *follow {
-                    "--tail".into()
-                } else {
-                    String::new()
-                },
-                num_lines.to_string(),
-            ],
+                generation,
+            } => match generation {
+                ServicePluginGeneration::Bash => vec![
+                    format!("{plugin}:logs"),
+                    service.as_str().into(),
+                    // The 1.x bash generation takes the tail count as the
+                    // third positional argument with the (optional) follow
+                    // flag second, so the flag slot must be an explicit empty
+                    // string when not following: `dokku redis:logs svc '' 200`
+                    // -> `docker logs --tail 200`. Following passes `--tail`
+                    // (or `-t`), which the plugin translates to `--follow`.
+                    if *follow {
+                        "--tail".into()
+                    } else {
+                        String::new()
+                    },
+                    num_lines.to_string(),
+                ],
+                ServicePluginGeneration::Datastore => {
+                    // The 2.x generation parses `--tail` with an optional
+                    // value, and only the `=` form takes one (a
+                    // space-separated number would be read as the service
+                    // name). The flag's presence is what asks for a follow,
+                    // so a one-shot snapshot is the bare command and the
+                    // binary's 100-line default; `service_logs` truncates
+                    // that snapshot to the requested count.
+                    let mut argv = vec![format!("{plugin}:logs"), service.as_str().into()];
+                    if *follow {
+                        argv.push(format!("--tail={num_lines}"));
+                    }
+                    argv
+                }
+            },
             DokkuCommand::ServiceExpose {
                 plugin,
                 service,
@@ -1840,10 +1877,20 @@ mod tests {
         assert_eq!(
             DokkuCommand::ServiceInfo {
                 plugin: "redis".into(),
-                service: "cache".into()
+                service: "cache".into(),
+                generation: ServicePluginGeneration::Bash,
             }
             .argv(),
             vec!["redis:info", "cache"]
+        );
+        assert_eq!(
+            DokkuCommand::ServiceInfo {
+                plugin: "redis".into(),
+                service: "cache".into(),
+                generation: ServicePluginGeneration::Datastore,
+            }
+            .argv(),
+            vec!["redis:info", "cache", "--format", "json"]
         );
     }
 
@@ -1966,6 +2013,7 @@ mod tests {
             DokkuCommand::ServiceInfo {
                 plugin: "postgres".into(),
                 service: "db".into(),
+                generation: ServicePluginGeneration::Bash,
             },
             DokkuCommand::ServiceList {
                 plugin: plugin("redis"),
@@ -1979,6 +2027,7 @@ mod tests {
                 service: service("cache"),
                 num_lines: 200,
                 follow: false,
+                generation: ServicePluginGeneration::Bash,
             },
             DokkuCommand::ServiceStats {
                 plugin: plugin("redis"),
@@ -2025,6 +2074,7 @@ mod tests {
                 service: service("cache"),
                 num_lines: 200,
                 follow: true,
+                generation: ServicePluginGeneration::Bash,
             },
         ] {
             assert!(command.is_live_log_tail(), "{command:?} follows logs");
@@ -2050,6 +2100,7 @@ mod tests {
                 service: service("cache"),
                 num_lines: 200,
                 follow: false,
+                generation: ServicePluginGeneration::Bash,
             },
             DokkuCommand::PsRestart { app: app("myapp") },
         ] {
@@ -2300,10 +2351,9 @@ mod tests {
                 "USER=alpha",
                 "--config-options",
                 "--shm-size=1g",
-                "--restart-apps",
-                "true",
                 "--shm-size",
                 "512m",
+                "--restart-apps",
             ]
         );
     }
@@ -2405,6 +2455,7 @@ mod tests {
                 service: service("cache"),
                 num_lines: 200,
                 follow: false,
+                generation: ServicePluginGeneration::Bash,
             }
             .argv(),
             vec!["redis:logs", "cache", "", "200"]
@@ -2415,9 +2466,38 @@ mod tests {
                 service: service("cache"),
                 num_lines: 200,
                 follow: true,
+                generation: ServicePluginGeneration::Bash,
             }
             .argv(),
             vec!["redis:logs", "cache", "--tail", "200"]
+        );
+    }
+
+    #[test]
+    fn service_logs_argv_uses_tail_equals_on_the_datastore_generation() {
+        assert_eq!(
+            DokkuCommand::ServiceLogs {
+                plugin: plugin("redis"),
+                service: service("cache"),
+                num_lines: 200,
+                follow: true,
+                generation: ServicePluginGeneration::Datastore,
+            }
+            .argv(),
+            vec!["redis:logs", "cache", "--tail=200"]
+        );
+        // A one-shot snapshot is the bare command: `--tail` would follow, and
+        // the binary's non-following report is its 100-line default.
+        assert_eq!(
+            DokkuCommand::ServiceLogs {
+                plugin: plugin("redis"),
+                service: service("cache"),
+                num_lines: 500,
+                follow: false,
+                generation: ServicePluginGeneration::Datastore,
+            }
+            .argv(),
+            vec!["redis:logs", "cache"]
         );
     }
 
@@ -2543,6 +2623,7 @@ mod tests {
         let caps = crate::domain::capabilities::Capabilities {
             dokku_version: None,
             enabled_plugins: Vec::new(),
+            plugin_versions: Default::default(),
             log_sources: Vec::new(),
         };
         for command in [
@@ -2769,6 +2850,7 @@ mod tests {
             DokkuCommand::ServiceInfo {
                 plugin: "postgres".into(),
                 service: "db".into(),
+                generation: ServicePluginGeneration::Bash,
             }
             .requirement(),
             Requirement::Plugin {

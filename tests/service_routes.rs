@@ -142,6 +142,7 @@ async fn service_list_partial_renders_rows_without_the_dsn() {
         DokkuCommand::ServiceInfo {
             plugin: "redis".into(),
             service: "candid".into(),
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         },
         Ok(DokkuOutput::ok(REDIS_INFO)),
     );
@@ -176,6 +177,7 @@ async fn service_list_partial_degrades_info_failure_to_unknown() {
         DokkuCommand::ServiceInfo {
             plugin: "redis".into(),
             service: "candid".into(),
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         },
         Err(exit_error(1, "boom")),
     );
@@ -297,6 +299,7 @@ async fn service_overview_partial_renders_details_and_expose_form() {
         DokkuCommand::ServiceInfo {
             plugin: "redis".into(),
             service: "candid".into(),
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         },
         Ok(DokkuOutput::ok(REDIS_INFO)),
     );
@@ -347,6 +350,7 @@ async fn service_overview_partial_unknown_service_returns_retry_card() {
         DokkuCommand::ServiceInfo {
             plugin: "redis".into(),
             service: "candid".into(),
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         },
         Ok(DokkuOutput::ok("nonsense")),
     );
@@ -446,6 +450,7 @@ async fn service_logs_partial_renders_lines() {
             service: candid(),
             num_lines: 200,
             follow: false,
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         },
         Ok(DokkuOutput::ok(include_str!("fixtures/redis_logs.txt"))),
     );
@@ -1442,6 +1447,7 @@ async fn service_partials_return_retry_cards_on_dokku_errors() {
             DokkuCommand::ServiceInfo {
                 plugin: "redis".into(),
                 service: "candid".into(),
+                generation: dokku_ui::domain::ServicePluginGeneration::Bash,
             },
             Err(exit_error(1, "info boom")),
         )
@@ -1458,6 +1464,7 @@ async fn service_partials_return_retry_cards_on_dokku_errors() {
                 service: candid(),
                 num_lines: 200,
                 follow: false,
+                generation: dokku_ui::domain::ServicePluginGeneration::Bash,
             },
             Err(exit_error(1, "logs boom")),
         );
@@ -2006,6 +2013,7 @@ async fn service_log_stream_follows_over_sse() {
             service: candid(),
             num_lines: 200,
             follow: true,
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         },
         Ok(DokkuOutput::ok(include_str!("fixtures/redis_logs.txt"))),
     );
@@ -2041,6 +2049,7 @@ async fn service_log_stream_follows_over_sse() {
             service: candid(),
             num_lines: 200,
             follow: true,
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         }),
         "the follow command ran"
     );
@@ -2084,6 +2093,7 @@ async fn dsn_reveal_requires_reauth_then_shows_the_connection_string_no_store() 
         DokkuCommand::ServiceInfo {
             plugin: "redis".into(),
             service: "candid".into(),
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         },
         Ok(DokkuOutput::ok(REDIS_INFO)),
     );
@@ -2178,9 +2188,69 @@ fn service_info_stub_with(info_output: &str) -> MockClient {
         DokkuCommand::ServiceInfo {
             plugin: "redis".into(),
             service: "candid".into(),
+            generation: dokku_ui::domain::ServicePluginGeneration::Bash,
         },
         Ok(DokkuOutput::ok(info_output)),
     )
+}
+
+/// A host on the 2.x `dokku-datastore` generation: the probe reports redis
+/// 2.7.0 and `<plugin>:info` answers the JSON report the handler asks for.
+fn datastore_service_info_stub() -> MockClient {
+    MockClient::new()
+        .stub(
+            DokkuCommand::DokkuVersion,
+            Ok(DokkuOutput::ok(include_str!("fixtures/dokku_version.txt"))),
+        )
+        .stub(
+            DokkuCommand::PluginList,
+            Ok(DokkuOutput::ok(
+                "=====> Plugins\n  redis 2.7.0 enabled dokku redis service plugin\n",
+            )),
+        )
+        .stub(
+            DokkuCommand::ServiceList { plugin: redis() },
+            Ok(DokkuOutput::ok(REDIS_LIST)),
+        )
+        .stub(
+            DokkuCommand::ServiceInfo {
+                plugin: "redis".into(),
+                service: "candid".into(),
+                generation: dokku_ui::domain::ServicePluginGeneration::Datastore,
+            },
+            Ok(DokkuOutput::ok(include_str!("fixtures/redis_info_2x.json"))),
+        )
+}
+
+/// Publishes a capabilities row that reports the 2.x generation for redis.
+async fn seed_datastore_capabilities(state: &AppState) {
+    state.capabilities.ensure_loaded().await.expect("probe");
+}
+
+fn service_upgrade_options(restart_apps: bool) -> dokku_ui::domain::ServiceUpgradeOptions {
+    dokku_ui::domain::ServiceUpgradeOptions::parse(
+        Some("redis"),
+        Some("7.4.11"),
+        None,
+        None,
+        restart_apps,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("options")
+}
+
+fn upgrade_options_from_calls(client: &MockClient) -> dokku_ui::domain::ServiceUpgradeOptions {
+    client
+        .calls()
+        .iter()
+        .find_map(|call| match call {
+            DokkuCommand::ServiceUpgrade { options, .. } => Some(options.clone()),
+            _ => None,
+        })
+        .expect("the upgrade ran")
 }
 
 /// Same shape as the golden `redis_info.txt`, but with every optional
@@ -2573,6 +2643,168 @@ async fn hx_upgrade_enqueues_and_records_env() {
     assert!(run_url(&body).starts_with("/actions/runs/"), "{body}");
     wait_for_service_upgrade(&client).await;
     wait_for_stored_env(&state, Some("USER=alpha")).await;
+}
+
+#[tokio::test]
+async fn upgrade_card_hides_restart_apps_on_the_bash_generation() {
+    let client = service_info_stub();
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/services/redis/candid/partials/overview")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("Upgrade image"), "{body}");
+    assert!(
+        !body.contains("restart_apps"),
+        "the 1.x generation's broken flag is never offered: {body}"
+    );
+    assert!(
+        body.contains("clears any existing config options"),
+        "the 1.x generation clears omitted settings, and the card says so: {body}"
+    );
+}
+
+#[tokio::test]
+async fn upgrade_card_offers_restart_apps_on_the_datastore_generation() {
+    let client = datastore_service_info_stub();
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    seed_datastore_capabilities(&state).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/services/redis/candid/partials/overview")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("Upgrade image"), "{body}");
+    assert!(
+        body.contains("name=\"restart_apps\""),
+        "the 2.x generation takes the boolean flag: {body}"
+    );
+    assert!(
+        body.contains("blank keeps them."),
+        "the 2.x generation preserves omitted settings: {body}"
+    );
+    assert!(
+        !body.contains("clears any existing config options"),
+        "the 1.x clearing caution must not appear on 2.x: {body}"
+    );
+}
+
+#[tokio::test]
+async fn datastore_overview_backfills_the_custom_env_from_the_report() {
+    let client = datastore_service_info_stub();
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    seed_datastore_capabilities(&state).await;
+    let app = test::init_service(build_app(state.clone())).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/services/redis/candid/partials/overview")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("redis:8.12.0"), "{body}");
+    assert_eq!(
+        state
+            .service_image_config
+            .get("redis", "candid")
+            .await
+            .expect("get"),
+        Some("TZ=UTC;LANG=C.UTF-8".to_owned()),
+        "a service configured outside the UI is adopted on first view"
+    );
+}
+
+#[tokio::test]
+async fn upgrade_ignores_restart_apps_on_the_bash_generation() {
+    let client = service_info_stub().stub(
+        DokkuCommand::ServiceUpgrade {
+            plugin: redis(),
+            service: candid(),
+            options: service_upgrade_options(false),
+        },
+        Ok(DokkuOutput::ok("-----> Upgrading candid to redis:7.4.11\n")),
+    );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = service_shell_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/services/redis/candid/upgrade",
+            format!(
+                "csrf_token={csrf}&image=redis&image_version=7.4.11&env_mode=replace&custom_env=&restart_apps=true"
+            ),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    wait_for_service_upgrade(&client).await;
+    assert!(
+        !upgrade_options_from_calls(&client).restart_apps,
+        "the handler drops the flag the 1.x plugin cannot implement"
+    );
+}
+
+#[tokio::test]
+async fn upgrade_keeps_restart_apps_on_the_datastore_generation() {
+    let client = datastore_service_info_stub().stub(
+        DokkuCommand::ServiceUpgrade {
+            plugin: redis(),
+            service: candid(),
+            options: service_upgrade_options(true),
+        },
+        Ok(DokkuOutput::ok("-----> Upgrading candid to redis:7.4.11\n")),
+    );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    seed_datastore_capabilities(&state).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = service_shell_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/services/redis/candid/upgrade",
+            format!(
+                "csrf_token={csrf}&image=redis&image_version=7.4.11&env_mode=replace&custom_env=&restart_apps=true"
+            ),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    wait_for_service_upgrade(&client).await;
+    assert!(
+        upgrade_options_from_calls(&client).restart_apps,
+        "the 2.x generation's boolean flag is kept"
+    );
 }
 
 #[tokio::test]

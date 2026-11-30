@@ -187,7 +187,9 @@ impl DokkuClient for FixtureClient {
                 "mongo" => ok(MONGO_LIST),
                 _ => ok(SERVICE_LIST_EMPTY),
             },
-            DokkuCommand::ServiceInfo { plugin, service } => match plugin.as_str() {
+            DokkuCommand::ServiceInfo {
+                plugin, service, ..
+            } => match plugin.as_str() {
                 "postgres" => ok(sub(POSTGRES_INFO, "roboswarm-db", service)),
                 _ => ok(sub(REDIS_INFO, "candid", service)),
             },

@@ -1,7 +1,7 @@
 use crate::domain::command::DokkuCommand;
 use crate::domain::parse::{parse_app_links, parse_logs, parse_service_list};
 use crate::domain::service_name::ServiceName;
-use crate::domain::service_plugin::ServicePlugin;
+use crate::domain::service_plugin::{ServicePlugin, ServicePluginGeneration};
 use crate::domain::types::{LogLines, ServiceInfo};
 
 use super::client::{DokkuClient, DokkuError};
@@ -13,13 +13,16 @@ use super::client::{DokkuClient, DokkuError};
 pub async fn plugin_services(
     client: &dyn DokkuClient,
     plugin: ServicePlugin,
+    generation: ServicePluginGeneration,
 ) -> Result<Vec<ServiceInfo>, DokkuError> {
     let output = client.exec(&DokkuCommand::ServiceList { plugin }).await?;
     let names = parse_service_list(&output.stdout);
 
     let mut services = Vec::with_capacity(names.len());
     for name in names {
-        let info = match super::app_pages::service_info(client, plugin.as_str(), &name).await {
+        let info = match super::app_pages::service_info(client, plugin.as_str(), &name, generation)
+            .await
+        {
             Ok(Some(info)) => info,
             _ => ServiceInfo::unknown(plugin.as_str(), name),
         };
@@ -56,12 +59,15 @@ pub async fn service_linked_apps(
 
 /// Fetches the service container's most recent log lines as a bounded
 /// snapshot (`follow: false`). Live tailing goes through the SSE route, which
-/// uses `follow: true`.
+/// uses `follow: true`. The 2.x generation can only snapshot its 100-line
+/// default, so the requested count truncates that snapshot rather than asking
+/// for it (a `--tail=<n>` would follow).
 pub async fn service_logs(
     client: &dyn DokkuClient,
     plugin: ServicePlugin,
     service: &ServiceName,
     num_lines: u32,
+    generation: ServicePluginGeneration,
 ) -> Result<LogLines, DokkuError> {
     let output = client
         .exec(&DokkuCommand::ServiceLogs {
@@ -69,6 +75,7 @@ pub async fn service_logs(
             service: service.clone(),
             num_lines,
             follow: false,
+            generation,
         })
         .await?;
     Ok(parse_logs(&output.stdout).tail(num_lines as usize))
@@ -98,11 +105,14 @@ mod tests {
                 DokkuCommand::ServiceInfo {
                     plugin: "redis".into(),
                     service: "candid".into(),
+                    generation: ServicePluginGeneration::Bash,
                 },
                 Ok(DokkuOutput::ok(REDIS_INFO)),
             );
 
-        let services = plugin_services(&client, redis()).await.expect("services");
+        let services = plugin_services(&client, redis(), ServicePluginGeneration::Bash)
+            .await
+            .expect("services");
 
         assert_eq!(services.len(), 1);
         assert_eq!(services[0].service, "candid");
@@ -128,6 +138,7 @@ mod tests {
                 DokkuCommand::ServiceInfo {
                     plugin: "redis".into(),
                     service: "candid".into(),
+                    generation: ServicePluginGeneration::Bash,
                 },
                 Err(DokkuError::Exit {
                     code: 1,
@@ -135,7 +146,9 @@ mod tests {
                 }),
             );
 
-        let services = plugin_services(&client, redis()).await.expect("services");
+        let services = plugin_services(&client, redis(), ServicePluginGeneration::Bash)
+            .await
+            .expect("services");
 
         assert_eq!(services.len(), 1);
         assert_eq!(services[0].status, "");
@@ -150,7 +163,7 @@ mod tests {
         );
 
         assert!(
-            plugin_services(&client, redis())
+            plugin_services(&client, redis(), ServicePluginGeneration::Bash)
                 .await
                 .expect("services")
                 .is_empty()
@@ -167,7 +180,11 @@ mod tests {
             }),
         );
 
-        assert!(plugin_services(&client, redis()).await.is_err());
+        assert!(
+            plugin_services(&client, redis(), ServicePluginGeneration::Bash)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -247,11 +264,12 @@ mod tests {
                 service: service.clone(),
                 num_lines: 2,
                 follow: false,
+                generation: ServicePluginGeneration::Bash,
             },
             Ok(DokkuOutput::ok(REDIS_LOGS)),
         );
 
-        let logs = service_logs(&client, redis(), &service, 2)
+        let logs = service_logs(&client, redis(), &service, 2, ServicePluginGeneration::Bash)
             .await
             .expect("logs");
 
@@ -275,13 +293,20 @@ mod tests {
                 service: service.clone(),
                 num_lines: 10,
                 follow: false,
+                generation: ServicePluginGeneration::Bash,
             },
             Ok(DokkuOutput::ok("\u{1b}[32mready\u{1b}[0m\n")),
         );
 
-        let logs = service_logs(&client, redis(), &service, 10)
-            .await
-            .expect("logs");
+        let logs = service_logs(
+            &client,
+            redis(),
+            &service,
+            10,
+            ServicePluginGeneration::Bash,
+        )
+        .await
+        .expect("logs");
 
         assert_eq!(logs.as_slice(), &["ready"]);
     }

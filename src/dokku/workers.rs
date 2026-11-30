@@ -404,6 +404,47 @@ async fn precondition(state: &AppState, spec: &JobSpec) -> Result<(), DokkuError
     }
 }
 
+/// Rewrites a rehydrated plan's commands against the host's current plugin
+/// generation. A job persisted while `--restart-apps` was allowed (2.x) must
+/// not emit the flag on a host that is back on the 1.x generation, whose
+/// upgrade aborts with `ps_stop: command not found` whenever a linked app
+/// exists. `to_commands()` stays pure; this is the generation-aware gate.
+async fn normalize_commands(
+    state: &AppState,
+    spec: &JobSpec,
+    commands: Vec<DokkuCommand>,
+) -> Vec<DokkuCommand> {
+    let JobSpec::ServiceUpgrade { plugin, .. } = spec else {
+        return commands;
+    };
+    if state
+        .capabilities
+        .plugin_generation(plugin)
+        .await
+        .supports_restart_apps()
+    {
+        return commands;
+    }
+    commands
+        .into_iter()
+        .map(|command| match command {
+            DokkuCommand::ServiceUpgrade {
+                plugin,
+                service,
+                mut options,
+            } => {
+                options.restart_apps = false;
+                DokkuCommand::ServiceUpgrade {
+                    plugin,
+                    service,
+                    options,
+                }
+            }
+            other => other,
+        })
+        .collect()
+}
+
 /// Executes each step in order, streaming all output into the run. Stops at
 /// the first failure. The plan is rehydrated through the newtype constructors,
 /// so a tampered payload fails here — without touching the host.
@@ -440,7 +481,7 @@ async fn run_plan(
             break;
         }
         let commands = match spec.to_commands() {
-            Ok(commands) => commands,
+            Ok(commands) => normalize_commands(state, spec, commands).await,
             Err(err) => {
                 result = Err(DokkuError::Exit {
                     code: 2,

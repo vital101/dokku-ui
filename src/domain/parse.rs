@@ -481,11 +481,13 @@ pub fn parse_app_links(output: &str) -> Vec<String> {
     parse_apps_list(output)
 }
 
-/// `<plugin>:list` -> service names. The installed plugin generation prints
-/// only a `=====> <Name> services` banner and one name per line; an empty
-/// listing prints a `!` warning instead. Lines that do not look like service
-/// names (headers, warnings, prose) are skipped so future format additions do
-/// not break the parser.
+/// `<plugin>:list` -> service names. Both installed generations print only a
+/// `=====> <Name> services` banner and one name per line: the 1.x bash
+/// plugin's `service_list` and the 2.x `dokku-datastore` binary (its table
+/// helper prints the header and each row — a bare service name — verbatim).
+/// An empty 1.x listing prints a `!` warning instead. Lines that do not look
+/// like service names (headers, warnings, prose) are skipped so future format
+/// additions do not break the parser.
 pub fn parse_service_list(output: &str) -> Vec<String> {
     output
         .lines()
@@ -838,6 +840,84 @@ fn normalize_report_value(raw: &str) -> String {
     }
 }
 
+/// `<plugin>:info <service> --format json` (2.x `dokku-datastore` generation)
+/// -> service details. The binary emits one JSON object per service through
+/// dokku's report helper, keyed by the info flag names with the leading `--`
+/// stripped; both spellings are accepted. A response that is not JSON yields
+/// `None` so the caller can fall back to the text report.
+pub fn parse_service_info_json(output: &str, plugin: &str, service: &str) -> Option<ServiceInfo> {
+    let object = info_json_object(output)?;
+    let mut fields: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for (key, value) in &object {
+        let key = key.trim_start_matches('-').to_ascii_lowercase();
+        let value = match value {
+            serde_json::Value::String(value) => value.trim().to_owned(),
+            serde_json::Value::Null => String::new(),
+            other => other.to_string(),
+        };
+        fields.insert(key, normalize_report_value(&value));
+    }
+    let get = |key: &str| fields.get(key).cloned().unwrap_or_default();
+
+    let mut info = ServiceInfo::unknown(plugin, service);
+    info.status = get("status");
+    // The 2.x report splits the image reference into `image` +
+    // `image-version`; `version` keeps the 1.x combined shape when present.
+    info.version = {
+        let version = get("version");
+        if !version.is_empty() {
+            version
+        } else {
+            let image = get("image");
+            let tag = get("image-version");
+            match (image.is_empty(), tag.is_empty()) {
+                (true, _) => String::new(),
+                (false, true) => image,
+                (false, false) => format!("{image}:{tag}"),
+            }
+        }
+    };
+    info.exposed_ports = get("exposed-ports");
+    info.internal_ip = get("internal-ip");
+    info.id_short = get("id").chars().take(12).collect();
+    info.linked_apps = get("links").split_whitespace().map(str::to_owned).collect();
+    let dsn = get("dsn");
+    info.dsn = (!dsn.is_empty()).then_some(dsn);
+    info.config_options = get("config-options");
+    info.shm_size = get("shm-size");
+    info.initial_network = get("initial-network");
+    info.post_create_network = get("post-create-network");
+    info.post_start_network = get("post-start-network");
+    let custom_env = get("custom-env");
+    info.custom_env = (!custom_env.is_empty()).then_some(custom_env);
+    (!info.status.is_empty()).then_some(info)
+}
+
+/// Decodes the info report's JSON. A single object (one service) is used as
+/// is; an array or JSON-lines stream (the helper prints one object per
+/// service) yields the first decodable object.
+fn info_json_object(output: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    fn object_of(value: &serde_json::Value) -> Option<&serde_json::Map<String, serde_json::Value>> {
+        value.as_object()
+    }
+
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(output.trim()) {
+        if let Some(object) = object_of(&value) {
+            return Some(object.clone());
+        }
+        if let Some(object) = value
+            .as_array()
+            .and_then(|items| items.iter().find_map(object_of))
+        {
+            return Some(object.clone());
+        }
+    }
+    output
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
+        .find_map(|value| object_of(&value).cloned())
+}
+
 /// The fixed stats scripts emit `key=value` lines. Service plugins print a
 /// `-----> Filesystem changes…` banner first and `storage:exec` may carry
 /// docker pull noise on stderr; anything that is not a bare `key=value` line
@@ -1054,6 +1134,8 @@ mod tests {
     const RESOURCE_REPORT_EMPTY: &str =
         include_str!("../../tests/fixtures/resource_report_empty.txt");
     const REDIS_INFO: &str = include_str!("../../tests/fixtures/redis_info.txt");
+    const REDIS_INFO_2X: &str = include_str!("../../tests/fixtures/redis_info_2x.json");
+    const REDIS_INFO_2X_REAL: &str = include_str!("../../tests/fixtures/redis_info_2x_candid.json");
     const POSTGRES_INFO: &str = include_str!("../../tests/fixtures/postgres_info.txt");
     const POSTGRES_LIST: &str = include_str!("../../tests/fixtures/postgres_list.txt");
     const REDIS_LIST: &str = include_str!("../../tests/fixtures/redis_list.txt");
@@ -1944,6 +2026,86 @@ mod tests {
                 "x"
             ),
             None
+        );
+    }
+
+    #[test]
+    fn parses_the_datastore_json_info_report() {
+        let info = parse_service_info_json(REDIS_INFO_2X, "redis", "candid").expect("info");
+        assert_eq!(info.plugin, "redis");
+        assert_eq!(info.service, "candid");
+        assert_eq!(info.status, "running");
+        assert_eq!(info.version, "redis:8.12.0");
+        assert_eq!(info.internal_ip, "172.17.0.5");
+        assert_eq!(info.id_short, "8f0d0f6a2e3c");
+        assert_eq!(info.linked_apps, vec!["roboswarm-server"]);
+        assert_eq!(info.config_options, "--maxmemory 256mb");
+        assert_eq!(info.custom_env.as_deref(), Some("TZ=UTC;LANG=C.UTF-8"));
+        let dsn = info.dsn.as_deref().expect("dsn parsed");
+        assert!(dsn.contains("dokku-redis-candid"), "{dsn}");
+        let masked = info.masked_dsn().expect("masked");
+        assert!(!masked.contains("secret-password"), "{masked}");
+        let debug = format!("{info:?}");
+        assert!(
+            !debug.contains("secret-password") && !debug.contains("TZ=UTC"),
+            "Debug masks the DSN and custom env: {debug}"
+        );
+        let json = serde_json::to_string(&info).expect("serialize");
+        assert!(
+            !json.contains("secret-password") && !json.contains("TZ=UTC") && !json.contains("dsn"),
+            "serialization omits the secrets: {json}"
+        );
+    }
+
+    #[test]
+    fn parses_the_real_datastore_json_capture() {
+        // Captured from the live host (dokku 0.38.34, dokku-redis 2.7.0,
+        // 2026-11-30; DSN password redacted). Locks the actual key set the
+        // `dokku-datastore` report helper emits.
+        let info = parse_service_info_json(REDIS_INFO_2X_REAL, "redis", "candid").expect("info");
+        assert_eq!(info.status, "running");
+        assert_eq!(info.version, "redis:7.2.4", "the running container image");
+        assert_eq!(info.internal_ip, "172.17.0.19");
+        assert_eq!(info.id_short, "7a1aa2430d7a");
+        assert_eq!(info.linked_apps, vec!["candid"]);
+        assert_eq!(info.exposed_ports, "", "`-` normalizes to unset");
+        assert_eq!(info.config_options, "");
+        assert_eq!(info.custom_env, None);
+        let dsn = info.dsn.as_deref().expect("dsn parsed");
+        assert!(dsn.contains("dokku-redis-candid"), "{dsn}");
+        assert!(!info.masked_dsn().expect("masked").contains("XXXXXX"));
+    }
+
+    #[test]
+    fn datastore_info_json_accepts_prefixed_keys_and_json_lines() {
+        // The report helper keys the JSON object by the info flag names; both
+        // the bare and the `--`-prefixed spellings are accepted, and a
+        // JSON-lines stream (one object per service) yields the first object.
+        let output = "{\"--status\":\"running\",\"--image\":\"redis\",\"--image-version\":\"7.4.0\"}\n{\"status\":\"stopped\",\"version\":\"redis:1.0.0\"}\n";
+        let info = parse_service_info_json(output, "redis", "x").expect("info");
+        assert_eq!(info.status, "running");
+        assert_eq!(
+            info.version, "redis:7.4.0",
+            "image + image-version fallback"
+        );
+    }
+
+    #[test]
+    fn datastore_info_json_requires_status() {
+        assert_eq!(parse_service_info_json("nope", "redis", "x"), None);
+        assert_eq!(
+            parse_service_info_json(r#"{"version":"redis:8.0.0"}"#, "redis", "x"),
+            None
+        );
+    }
+
+    #[test]
+    fn service_list_parses_the_datastore_generation_output() {
+        // The 2.x table helper prints the banner and each row (a bare service
+        // name) verbatim, so the same parser serves both generations.
+        assert_eq!(
+            parse_service_list("=====> redis services\ncandid\n"),
+            vec!["candid"]
         );
     }
 

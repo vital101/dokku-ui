@@ -141,6 +141,25 @@ pub fn parse_plugin_names(output: &str) -> Vec<String> {
         .collect()
 }
 
+/// `dokku plugin:list` -> every enabled plugin's name and version column.
+/// Service plugins use the version to pick their implementation generation
+/// (`redis 1.42.1` is the bash line, `redis 2.7.0` the `dokku-datastore`
+/// line). Malformed lines are skipped; a missing entry degrades to the
+/// generation default ([`crate::domain::ServicePluginGeneration::Bash`]).
+pub fn parse_plugin_versions(output: &str) -> std::collections::BTreeMap<String, String> {
+    output
+        .lines()
+        .map(|line| line.trim().to_owned())
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.len() < 3 || fields[2] != "enabled" {
+                return None;
+            }
+            Some((fields[0].to_owned(), fields[1].to_owned()))
+        })
+        .collect()
+}
+
 /// What a command or family needs from the host, declared once next to the
 /// argv definition in [`DokkuCommand::requirement`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,11 +216,24 @@ impl Support {
 pub struct Capabilities {
     pub dokku_version: Option<DokkuVersion>,
     pub enabled_plugins: Vec<String>,
+    /// Enabled plugin name -> `plugin:list` version column. Drives the
+    /// datastore plugin generation (`1.x` bash vs `2.x` dokku-datastore).
+    pub plugin_versions: std::collections::BTreeMap<String, String>,
     /// Help-command names of families whose `--help` advertises live tail.
     pub log_sources: Vec<String>,
 }
 
 impl Capabilities {
+    /// Which implementation generation the host's plugin runs. Absent probe
+    /// data (cold start, corrupt row, unknown plugin) fails safe to the bash
+    /// generation, which is the shape every command was originally built for.
+    pub fn plugin_generation(&self, plugin: &str) -> crate::domain::ServicePluginGeneration {
+        self.plugin_versions
+            .get(plugin)
+            .map(|version| crate::domain::ServicePluginGeneration::from_version(version))
+            .unwrap_or_default()
+    }
+
     pub fn supports_command(&self, command: &DokkuCommand) -> Support {
         self.supports_requirement(&command.requirement())
     }
@@ -271,6 +303,7 @@ mod tests {
         Capabilities {
             dokku_version: Some(version(0, 38, 4)),
             enabled_plugins: vec!["apps".into(), "logs".into(), "nginx-vhosts".into()],
+            plugin_versions: Default::default(),
             log_sources: vec!["logs".into()],
         }
     }
@@ -348,6 +381,48 @@ mod tests {
     }
 
     #[test]
+    fn plugin_versions_keep_the_version_column() {
+        let output = "  apps 0.38.4 enabled dokku core apps plugin\n  redis 1.42.1 enabled dokku redis service plugin\n  postgres 2.7.0 enabled dokku postgres service plugin\n  disabled 9.9.9 disabled nope\n  malformed line\n";
+        let versions = parse_plugin_versions(output);
+        assert_eq!(versions.get("apps").map(String::as_str), Some("0.38.4"));
+        assert_eq!(versions.get("redis").map(String::as_str), Some("1.42.1"));
+        assert_eq!(versions.get("postgres").map(String::as_str), Some("2.7.0"));
+        assert!(!versions.contains_key("disabled"));
+        assert_eq!(versions.len(), 3);
+    }
+
+    #[test]
+    fn plugin_generation_reads_the_probe_versions() {
+        let mut caps = capabilities();
+        caps.plugin_versions = parse_plugin_versions(
+            "redis 1.42.1 enabled dokku redis service plugin\npostgres 2.7.0 enabled dokku postgres service plugin\n",
+        );
+        assert_eq!(
+            caps.plugin_generation("redis"),
+            crate::domain::ServicePluginGeneration::Bash
+        );
+        assert_eq!(
+            caps.plugin_generation("postgres"),
+            crate::domain::ServicePluginGeneration::Datastore
+        );
+        // Unknown plugin or no probe data fails safe to the bash generation.
+        assert_eq!(
+            caps.plugin_generation("mongo"),
+            crate::domain::ServicePluginGeneration::Bash
+        );
+        let unknown = Capabilities {
+            dokku_version: None,
+            enabled_plugins: Vec::new(),
+            plugin_versions: Default::default(),
+            log_sources: Vec::new(),
+        };
+        assert_eq!(
+            unknown.plugin_generation("redis"),
+            crate::domain::ServicePluginGeneration::Bash
+        );
+    }
+
+    #[test]
     fn core_requirements_are_always_supported() {
         assert_eq!(
             capabilities().supports_command(&DokkuCommand::AppsList),
@@ -375,6 +450,7 @@ mod tests {
         let caps = Capabilities {
             dokku_version: caps.dokku_version,
             enabled_plugins: vec!["apps".into(), "redis".into()],
+            plugin_versions: Default::default(),
             log_sources: caps.log_sources,
         };
         assert_eq!(
@@ -390,6 +466,7 @@ mod tests {
         let caps = Capabilities {
             dokku_version: None,
             enabled_plugins: Vec::new(),
+            plugin_versions: Default::default(),
             log_sources: Vec::new(),
         };
         assert_eq!(
@@ -413,6 +490,7 @@ mod tests {
         let unknown = Capabilities {
             dokku_version: None,
             enabled_plugins: Vec::new(),
+            plugin_versions: Default::default(),
             log_sources: Vec::new(),
         };
         assert_eq!(unknown.supports_plugin("logs"), Support::Unknown);
@@ -436,6 +514,7 @@ mod tests {
         let unknown = Capabilities {
             dokku_version: None,
             enabled_plugins: Vec::new(),
+            plugin_versions: Default::default(),
             log_sources: Vec::new(),
         };
         assert_eq!(
@@ -462,6 +541,7 @@ mod tests {
         let unknown = Capabilities {
             dokku_version: None,
             enabled_plugins: Vec::new(),
+            plugin_versions: Default::default(),
             log_sources: Vec::new(),
         };
         assert_eq!(

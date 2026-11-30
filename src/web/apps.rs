@@ -1141,7 +1141,9 @@ pub async fn services_partial(
 
     let mut services = Vec::with_capacity(links.len());
     for link in &links {
-        let info = match service_info(&*state.dokku, &link.plugin, &link.service).await {
+        let generation = state.capabilities.plugin_generation(&link.plugin).await;
+        let info = match service_info(&*state.dokku, &link.plugin, &link.service, generation).await
+        {
             Ok(Some(info)) => info,
             _ => ServiceInfo::unknown(link.plugin.clone(), link.service.clone()),
         };

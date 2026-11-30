@@ -22,6 +22,61 @@ pub const SERVICE_PLUGINS: [&str; 12] = [
     "solr",
 ];
 
+/// Which implementation generation of a datastore plugin the host runs.
+///
+/// The 1.x line is the bash plugin: every command is a `subcommands/*` shell
+/// script, `upgrade --restart-apps` takes a value and calls the long-gone
+/// `ps_stop` helper (so it aborts whenever a linked app exists), and `info`
+/// has no machine-readable format. The 2.x line (2.0.0+, September 2026)
+/// delegates to the `dokku-datastore` Go binary: `--restart-apps` is a bare
+/// boolean, `info --format json` exists, and `logs` parses `--tail=<n>` with
+/// an optional value.
+///
+/// The generation is derived from the version column of the `plugin:list`
+/// capability probe ([`ServicePluginGeneration::from_version`]). Anything
+/// unknown or unparseable fails safe to [`Self::Bash`], which is the shape
+/// this UI was originally built and source-verified against.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ServicePluginGeneration {
+    /// 1.x bash generation (dokku-redis 1.42.1 and friends).
+    #[default]
+    Bash,
+    /// 2.x `dokku-datastore` generation (dokku-redis 2.7.0+).
+    Datastore,
+}
+
+impl ServicePluginGeneration {
+    /// Parses the major segment of a plugin's `plugin:list` version column.
+    /// `2.0.0` and later is the datastore generation; a missing, unparseable,
+    /// or 1.x version is the bash generation.
+    pub fn from_version(version: &str) -> Self {
+        match version
+            .split('.')
+            .next()
+            .and_then(|major| major.parse::<u64>().ok())
+        {
+            Some(major) if major >= 2 => Self::Datastore,
+            _ => Self::Bash,
+        }
+    }
+
+    /// Whether the upgrade card may offer `--restart-apps`. The 1.x bash
+    /// generation's implementation calls the `ps_stop` helper that the Go
+    /// `ps` core plugin no longer provides, so the flag aborts the upgrade
+    /// whenever a linked app exists — it is never offered there.
+    pub fn supports_restart_apps(&self) -> bool {
+        matches!(self, Self::Datastore)
+    }
+
+    /// Whether an upgrade that omits `--custom-env`/`--config-options` keeps
+    /// the service's current values. The 2.x `dokku-datastore` generation
+    /// writes only the settings a flag names; the 1.x bash generation rewrites
+    /// both files from the parsed flags, so omission clears them.
+    pub fn preserves_unset_settings(&self) -> bool {
+        matches!(self, Self::Datastore)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ServicePlugin(&'static str);
 
@@ -258,5 +313,39 @@ mod tests {
                 "{raw}"
             );
         }
+    }
+
+    #[test]
+    fn generation_comes_from_the_plugin_version_major() {
+        use ServicePluginGeneration::{Bash, Datastore};
+        assert_eq!(ServicePluginGeneration::from_version("1.42.1"), Bash);
+        assert_eq!(ServicePluginGeneration::from_version("1.0.0"), Bash);
+        assert_eq!(ServicePluginGeneration::from_version("0.9.9"), Bash);
+        assert_eq!(ServicePluginGeneration::from_version("2.7.0"), Datastore);
+        assert_eq!(ServicePluginGeneration::from_version("3.0.0"), Datastore);
+        // Unknown or unparseable versions fail safe to the bash generation.
+        assert_eq!(ServicePluginGeneration::from_version(""), Bash);
+        assert_eq!(ServicePluginGeneration::from_version("latest"), Bash);
+        assert_eq!(ServicePluginGeneration::from_version("x.2"), Bash);
+        // Only the major segment matters, so a pre-release-ish string still
+        // lands on the datastore generation.
+        assert_eq!(ServicePluginGeneration::from_version("2.x"), Datastore);
+        assert_eq!(ServicePluginGeneration::default(), Bash);
+    }
+
+    #[test]
+    fn restart_apps_is_only_offered_on_the_datastore_generation() {
+        // The 1.x bash upgrade calls the removed `ps_stop` helper, so the flag
+        // must never be offered there.
+        assert!(!ServicePluginGeneration::Bash.supports_restart_apps());
+        assert!(ServicePluginGeneration::Datastore.supports_restart_apps());
+    }
+
+    #[test]
+    fn only_the_datastore_generation_preserves_omitted_settings() {
+        // The 1.x `service_commit_config` rewrites ENV/CONFIG_OPTIONS from the
+        // parsed flags, so omission clears them; 2.x writes only named flags.
+        assert!(!ServicePluginGeneration::Bash.preserves_unset_settings());
+        assert!(ServicePluginGeneration::Datastore.preserves_unset_settings());
     }
 }

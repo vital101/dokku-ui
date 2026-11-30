@@ -262,6 +262,12 @@ pub struct ServiceInfo {
     pub post_create_network: String,
     #[serde(default)]
     pub post_start_network: String,
+    /// Raw `--custom-env` value reported by the 2.x `dokku-datastore`
+    /// generation (the 1.x generation cannot report it back). Treated like
+    /// the DSN: read server-side for the `service_image_config` backfill and
+    /// the re-auth reveal flow, never serialized or logged.
+    #[serde(default, skip_serializing)]
+    pub custom_env: Option<String>,
 }
 
 impl std::fmt::Debug for ServiceInfo {
@@ -281,6 +287,10 @@ impl std::fmt::Debug for ServiceInfo {
             .field("initial_network", &self.initial_network)
             .field("post_create_network", &self.post_create_network)
             .field("post_start_network", &self.post_start_network)
+            .field(
+                "custom_env",
+                &self.custom_env.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -302,6 +312,7 @@ impl ServiceInfo {
             initial_network: String::new(),
             post_create_network: String::new(),
             post_start_network: String::new(),
+            custom_env: None,
         }
     }
 

@@ -432,11 +432,15 @@ Extends the per-app UI with deep runtime detail, read from the same
   rather than a 5xx. Unknown apps still 404 via
   `SnapshotStore::resolve_app`.
 
-**Version constraint:** the target host runs dokku 0.38.4 with redis plugin
-1.42.1 and postgres 1.36.4. Those versions do **not** support `--format json`
-on `ps:scale` or on `<plugin>:info` (current dokku.com docs describe a newer
-release), so both are parsed from plain text. Fixtures were captured from the
-host (service DSNs redacted); see `tests/fixtures/README.md`.
+**Version constraint:** the target host runs dokku 0.38.4 with the 1.x datastore
+plugins (redis 1.42.1, postgres 1.36.4). 0.38.4 does **not** support
+`--format json` on `ps:scale`, so that report is parsed from plain text. The
+service `<plugin>:info` format depends on the plugin generation: the 1.x bash
+line prints only a text table, while the 2.x `dokku-datastore` line (2.7.0+)
+answers `--format json`. The UI derives each plugin's generation from the
+`plugin:list` version column and picks argv + parser together (see
+`ServicePluginGeneration`); fixtures were captured from the host (service DSNs
+redacted); see `tests/fixtures/README.md`.
 
 ---
 
@@ -591,11 +595,12 @@ Until then the Deploy tab exposes the SSH push URL, which needs no host changes.
   `/password` is self-service with current-password verification.
 - **Advanced service create**: `ServiceCreateOptions` (`src/domain/service_create.rs`)
   carries `image`, `image_version`, `custom_env`, `config_options` — the flags
-  source-verified against dokku-postgres 1.36.4 `subcommands/create`
-  (flags follow the service name; `--custom-env` is semicolon-delimited).
-  Validation is enforced at parse and re-checked at job rehydration; custom-env
-  values are added to `JobPayload.redactions`. The `/services/{plugin}/new`
-  form has a collapsible advanced section.
+  source-verified against dokku-postgres 1.36.4 `subcommands/create` and kept
+  by the 2.x `dokku-datastore` generation (flags follow the service name;
+  `--custom-env` is semicolon-delimited). Validation is enforced at parse and
+  re-checked at job rehydration; custom-env values are added to
+  `JobPayload.redactions`. The `/services/{plugin}/new` form has a collapsible
+  advanced section.
 - **Datastore catalog 4 → 8**: `ServicePlugin` adds mariadb, memcached,
   rabbitmq, clickhouse (labels + data dirs). The sidebar is served by
   `/partials/service-nav`, which filters `ServicePlugin::all()` through the
@@ -708,8 +713,14 @@ Closes the remaining SSH-only gaps and the two open policy decisions
 
 A "Change image" card on the service Overview tab upgrades a datastore
 service's image via `<plugin>:upgrade` (source-verified for the installed
-generations: redis 1.42.1, postgres 1.36.4, mysql 1.44.3, mongo 1.40.4;
-`ServicePlugin::supports_upgrade` hides the card elsewhere).
+1.x generations: redis 1.42.1, postgres 1.36.4, mysql 1.44.3, mongo 1.40.4 —
+and for the 2.x `dokku-datastore` generation that supersedes them;
+`ServicePlugin::supports_upgrade` hides the card elsewhere). The
+`--restart-apps` option is offered only on the 2.x generation, where it is a
+bare boolean: the 1.x implementation calls the `ps_stop` bash helper that the
+Go `ps` core plugin removed, so the upgrade aborts with
+`ps_stop: command not found` whenever a linked app exists. The handler also
+forces the option off on 1.x, so a stale form submission can never trigger it.
 
 - **Version selector**: the Overview renders the current tag as a text input
   and loads the dropdown from its own HTMX partial (`/partials/upgrade-tags`),
@@ -721,18 +732,42 @@ generations: redis 1.42.1, postgres 1.36.4, mysql 1.44.3, mongo 1.40.4;
   partial keeps the text input. `select_tags` supports postgres'
   two-component scheme (`16.2`) and the three-component redis/mysql/mongo tags
   (newest first), excludes moving aliases, and always includes the current tag.
-- **Env/config preservation**: `service_commit_config` inside
-  `<plugin>:upgrade` rewrites and clears `ENV` and `CONFIG_OPTIONS` when the
-  matching flags are omitted. Config options are prefilled from
+- **Env/config preservation**: on the 1.x generation, `service_commit_config`
+  inside `<plugin>:upgrade` rewrites and clears `ENV` and `CONFIG_OPTIONS`
+  when the matching flags are omitted. Config options are prefilled from
   `ServiceInfo.config_options` (the info report exposes them); custom env is
   recorded in `service_image_config` only after a successful create/upgrade and
-  cleared after a successful destroy (the plugin generation cannot report it
-  back), and CLI-created services show a caution. The Overview masks the stored
-  env and submits `env_mode=stored`; the value never reaches the browser until
-  the re-auth-gated reveal (`no-store` + `service.image-env.reveal` audit).
-  Networks and `--shm-size` are not cleared by omission.
-- **Options**: optional `--restart-apps true`, `--shm-size`, and the three
-  network flags, all validated by `ServiceUpgradeOptions` and re-checked at job
-  rehydration; custom-env values join the run-line redactions.
+  cleared after a successful destroy. The 1.x generation cannot report custom
+  env back, so its CLI-created services show a caution. The 2.x
+  `dokku-datastore` generation preserves settings unless a flag replaces them
+  and reports `--custom-env` in `info`, so the Overview backfills
+  `service_image_config` from that report on first view. The Overview masks the
+  stored env either way and submits `env_mode=stored`; the value never reaches
+  the browser until the re-auth-gated reveal (`no-store` +
+  `service.image-env.reveal` audit). Networks and `--shm-size` are not cleared
+  by omission.
+- **Options**: `--restart-apps` (bare boolean on 2.x only, see above),
+  `--shm-size`, and the three network flags, all validated by
+  `ServiceUpgradeOptions` and re-checked at job rehydration; custom-env values
+  join the run-line redactions.
 - **Not included**: changing to a wholly different image repository (use the
   create form) and per-scheduler-style properties.
+
+### Migrating a host to the 2.x datastore plugins
+
+The generation switch is automatic once the host reports 2.x versions in
+`plugin:list` (one capability-refresh interval). Per plugin family:
+
+1. Capture the current 1.x outputs (`<plugin>:list`, `<plugin>:info`,
+   `<plugin>:links`, one stats sample) for a diff baseline.
+2. `sudo dokku plugin:update <plugin>` — verify the pinned `dokku-datastore`
+   binary lands under `/var/lib/dokku/data/<plugin>/` (2.7.0 needs ≥ 0.12.0).
+   Running containers are unaffected; the command surface changes immediately.
+3. `dokku plugin:list` shows `2.7.0`; recapture fixtures and update
+   `tests/fixtures/README.md`; run `cargo test -- --ignored` (live smoke) and
+   walk list/info/logs snapshot + SSE/stats/upgrade on a scratch service.
+4. Confirm `upgrade --restart-apps` on a scratch service with a linked app
+   (the incident this migration fixes).
+5. Rollback per family: plugins are git checkouts under
+   `/var/lib/dokku/plugins/available/`; `git checkout <1.x tag>` + re-run the
+   plugin triggers, and the UI's `Bash` generation paths keep working.
