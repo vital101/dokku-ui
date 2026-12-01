@@ -213,6 +213,11 @@ pub enum DokkuCommand {
         service: ServiceName,
         options: ServiceUpgradeOptions,
     },
+    /// `<plugin>:upgrade --help`, probed for flags the installed
+    /// `dokku-datastore` binary supports (currently `--force`).
+    ServiceUpgradeHelp {
+        plugin: ServicePlugin,
+    },
     ServiceDestroy {
         plugin: ServicePlugin,
         service: ServiceName,
@@ -706,6 +711,9 @@ impl DokkuCommand {
                 let mut argv = vec![format!("{plugin}:upgrade"), service.as_str().into()];
                 argv.extend(options.flags());
                 argv
+            }
+            DokkuCommand::ServiceUpgradeHelp { plugin } => {
+                vec![format!("{plugin}:upgrade"), "--help".into()]
             }
             DokkuCommand::ServiceDestroy {
                 plugin,
@@ -1263,6 +1271,7 @@ impl DokkuCommand {
             DokkuCommand::ServiceList { plugin }
             | DokkuCommand::ServiceCreate { plugin, .. }
             | DokkuCommand::ServiceUpgrade { plugin, .. }
+            | DokkuCommand::ServiceUpgradeHelp { plugin }
             | DokkuCommand::ServiceDestroy { plugin, .. }
             | DokkuCommand::ServiceStart { plugin, .. }
             | DokkuCommand::ServiceStop { plugin, .. }
@@ -2327,6 +2336,7 @@ mod tests {
             Some("USER=alpha"),
             Some("--shm-size=1g"),
             true,
+            true,
             Some("512m"),
             None,
             None,
@@ -2354,7 +2364,19 @@ mod tests {
                 "--shm-size",
                 "512m",
                 "--restart-apps",
+                "--force",
             ]
+        );
+    }
+
+    #[test]
+    fn service_upgrade_help_argv_probes_the_plugin_subcommand() {
+        assert_eq!(
+            DokkuCommand::ServiceUpgradeHelp {
+                plugin: plugin("postgres"),
+            }
+            .argv(),
+            vec!["postgres:upgrade", "--help"]
         );
     }
 
@@ -2625,6 +2647,7 @@ mod tests {
             enabled_plugins: Vec::new(),
             plugin_versions: Default::default(),
             log_sources: Vec::new(),
+            upgrade_force_plugins: Vec::new(),
         };
         for command in [
             DokkuCommand::StorageCreate {

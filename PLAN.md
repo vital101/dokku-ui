@@ -747,9 +747,23 @@ forces the option off on 1.x, so a stale form submission can never trigger it.
   `service.image-env.reveal` audit). Networks and `--shm-size` are not cleared
   by omission.
 - **Options**: `--restart-apps` (bare boolean on 2.x only, see above),
-  `--shm-size`, and the three network flags, all validated by
-  `ServiceUpgradeOptions` and re-checked at job rehydration; custom-env values
-  join the run-line redactions.
+  `--force` (2.x only, see below), `--shm-size`, and the three network flags,
+  all validated by `ServiceUpgradeOptions` and re-checked at job rehydration;
+  custom-env values join the run-line redactions.
+- **Major-version upgrades**: a move such as `postgres-16` → `postgres-19`
+  crosses datastore definitions and copies data, which the 2.x CLI refuses
+  without `--restart-apps`. The Overview sends the current definition (parsed
+  from the 2.x `info` report) and tag as hidden fields; the handler detects the
+  major change (tag-major fallback for the 1.x generation), forces
+  `--restart-apps`, and renders a two-step confirm with the exact argv,
+  downtime/disk-space warnings, and hidden fields that re-post with
+  `confirmed=on`. On `dokku-datastore` v0.13.0+ the export/import path also
+  needs `--force` in a non-interactive SSH run; a `<plugin>:upgrade --help`
+  capability probe records which plugins advertise it, and the handler only
+  sends it there (older 2.x binaries auto-export). The 1.x generation has no
+  data-migration path, so a cross-major upgrade is refused with guidance to
+  move the plugin to 2.x. The worker clears `force`/`restart_apps` at
+  rehydration when the host no longer advertises them.
 - **Not included**: changing to a wholly different image repository (use the
   create form) and per-scheduler-style properties.
 
@@ -766,8 +780,10 @@ The generation switch is automatic once the host reports 2.x versions in
 3. `dokku plugin:list` shows `2.7.0`; recapture fixtures and update
    `tests/fixtures/README.md`; run `cargo test -- --ignored` (live smoke) and
    walk list/info/logs snapshot + SSE/stats/upgrade on a scratch service.
-4. Confirm `upgrade --restart-apps` on a scratch service with a linked app
-   (the incident this migration fixes).
+4. Confirm the cross-major confirm flow on a scratch service with a linked
+   app: the confirm card must show `--restart-apps` (and `--force` when
+   `<plugin>:upgrade --help` advertises it), then the run must stop the apps,
+   migrate, and start them again (the incident this migration fixes).
 5. Rollback per family: plugins are git checkouts under
    `/var/lib/dokku/plugins/available/`; `git checkout <1.x tag>` + re-run the
    plugin triggers, and the UI's `Bash` generation paths keep working.

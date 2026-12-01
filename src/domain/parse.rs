@@ -813,6 +813,7 @@ pub fn parse_service_info(output: &str, plugin: &str, service: &str) -> Option<S
         match key.trim().to_lowercase().as_str() {
             "status" => info.status = value,
             "version" => info.version = value,
+            "definition" => info.definition = value,
             "exposed ports" => info.exposed_ports = value,
             "internal ip" => info.internal_ip = value,
             "id" => info.id_short = value.chars().take(12).collect(),
@@ -877,6 +878,7 @@ pub fn parse_service_info_json(output: &str, plugin: &str, service: &str) -> Opt
             }
         }
     };
+    info.definition = get("definition");
     info.exposed_ports = get("exposed-ports");
     info.internal_ip = get("internal-ip");
     info.id_short = get("id").chars().take(12).collect();
@@ -2036,6 +2038,7 @@ mod tests {
         assert_eq!(info.service, "candid");
         assert_eq!(info.status, "running");
         assert_eq!(info.version, "redis:8.12.0");
+        assert_eq!(info.definition, "redis");
         assert_eq!(info.internal_ip, "172.17.0.5");
         assert_eq!(info.id_short, "8f0d0f6a2e3c");
         assert_eq!(info.linked_apps, vec!["roboswarm-server"]);
@@ -2065,6 +2068,7 @@ mod tests {
         let info = parse_service_info_json(REDIS_INFO_2X_REAL, "redis", "candid").expect("info");
         assert_eq!(info.status, "running");
         assert_eq!(info.version, "redis:7.2.4", "the running container image");
+        assert_eq!(info.definition, "redis");
         assert_eq!(info.internal_ip, "172.17.0.19");
         assert_eq!(info.id_short, "7a1aa2430d7a");
         assert_eq!(info.linked_apps, vec!["candid"]);

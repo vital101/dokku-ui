@@ -120,6 +120,8 @@
           hx-post="/services/{{ plugin }}/{{ service }}/upgrade" hx-target="#modal-content" hx-swap="innerHTML"
           data-action-form class="mt-4 space-y-4">
       <input id="upgrade-csrf" type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="current_definition" value="{{ info.definition }}">
+      <input type="hidden" name="current_image_version" value="{{ upgrade_tag }}">
       <div class="grid gap-4 sm:grid-cols-2">
         <div>
           <label for="upgrade-image" class="mb-1 block text-sm text-slate-400">Image</label>
@@ -245,8 +247,24 @@
         Stop and start linked apps around the upgrade (brief downtime)
       </label>
       <p class="text-xs text-slate-400">
-        Required for upgrades that migrate the data to a new major version; safe to leave
-        unchecked for a tag bump within the same major version.
+        Required when the upgrade copies data to another major version (PostgreSQL
+        definitions are split by major); the UI applies it automatically for a detected
+        major-version move. Safe to leave unchecked for a tag bump within the same
+        definition.
+      </p>
+      <p class="text-xs text-slate-400">
+        A PostgreSQL major-version upgrade (for example 16 → 19) shows a confirmation
+        with the exact command first. If the data cannot be migrated in place it is
+        exported and imported, the old data is kept beside the service until
+        <span class="font-mono">{{ plugin }}:upgrade-cleanup</span>, and the copy needs
+        free disk space at least the size of the data.
+      </p>
+      {% else %}
+      <p class="text-xs text-amber-400">
+        PostgreSQL major-version upgrades are not available on this plugin generation:
+        the 1.x plugin has no data-migration path and would start the new major against
+        the old data directory. Upgrade the plugin to the 2.x dokku-datastore generation
+        first.
       </p>
       {% endif %}
       <button type="submit"

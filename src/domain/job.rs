@@ -1204,6 +1204,7 @@ mod tests {
             Some("USER=alpha"),
             None,
             true,
+            false,
             Some("1g"),
             None,
             None,

@@ -71,10 +71,27 @@ where
     B: actix_web::body::MessageBody,
     E: std::fmt::Debug,
 {
+    service_shell_csrf_for(app, cookie, "redis", "candid").await
+}
+
+async fn service_shell_csrf_for<B, E>(
+    app: &impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = actix_web::dev::ServiceResponse<B>,
+        Error = E,
+    >,
+    cookie: &actix_web::cookie::Cookie<'static>,
+    plugin: &str,
+    service: &str,
+) -> String
+where
+    B: actix_web::body::MessageBody,
+    E: std::fmt::Debug,
+{
     let resp = test::call_service(
         app,
         test::TestRequest::get()
-            .uri("/services/redis/candid")
+            .uri(&format!("/services/{plugin}/{service}"))
             .cookie(cookie.clone())
             .to_request(),
     )
@@ -2222,18 +2239,100 @@ fn datastore_service_info_stub() -> MockClient {
         )
 }
 
+fn postgres() -> ServicePlugin {
+    ServicePlugin::try_from("postgres").expect("plugin")
+}
+
+fn logs_db() -> ServiceName {
+    ServiceName::try_from("openrouter-logs-db").expect("service name")
+}
+
+const POSTGRES_LIST_LOGS_DB: &str = "=====> Postgres services\nopenrouter-logs-db\n";
+
+/// A 2.x postgres report: the service still runs the 16 definition.
+const POSTGRES_INFO_2X: &str = r#"{"definition":"postgres-16","image":"postgres","image-version":"16.10","version":"postgres:16.10","status":"running","links":"openrouter","config-options":"","custom-env":"","exposed-ports":"","internal-ip":"172.17.0.2","id":"0123456789abcdef"}"#;
+
+/// A host on the 2.x `dokku-datastore` generation with a PostgreSQL service.
+/// `force_supported` controls whether `<plugin>:upgrade --help` advertises
+/// `--force` (datastore v0.13.0+) or not (the older auto-exporting binary).
+fn postgres_datastore_stub(force_supported: bool) -> MockClient {
+    let client = MockClient::new()
+        .stub(
+            DokkuCommand::DokkuVersion,
+            Ok(DokkuOutput::ok(include_str!("fixtures/dokku_version.txt"))),
+        )
+        .stub(
+            DokkuCommand::PluginList,
+            Ok(DokkuOutput::ok(
+                "=====> Plugins\n  postgres 2.7.0 enabled dokku postgres service plugin\n",
+            )),
+        )
+        .stub(
+            DokkuCommand::ServiceList { plugin: postgres() },
+            Ok(DokkuOutput::ok(POSTGRES_LIST_LOGS_DB)),
+        )
+        .stub(
+            DokkuCommand::ServiceInfo {
+                plugin: "postgres".into(),
+                service: "openrouter-logs-db".into(),
+                generation: dokku_ui::domain::ServicePluginGeneration::Datastore,
+            },
+            Ok(DokkuOutput::ok(POSTGRES_INFO_2X)),
+        );
+    if force_supported {
+        client.stub(
+            DokkuCommand::ServiceUpgradeHelp { plugin: postgres() },
+            Ok(DokkuOutput::ok(
+                "Flags:\n  -f, --force   export and import the data without asking\n",
+            )),
+        )
+    } else {
+        client
+    }
+}
+
+fn postgres_upgrade_options(force: bool) -> dokku_ui::domain::ServiceUpgradeOptions {
+    dokku_ui::domain::ServiceUpgradeOptions::parse(
+        Some("postgres"),
+        Some("19.0"),
+        None,
+        None,
+        true,
+        force,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("options")
+}
+
+fn cross_major_upgrade_body(csrf: &str, confirmed: bool) -> String {
+    let mut body = format!(
+        "csrf_token={csrf}&image=postgres&image_version=19.0&env_mode=replace&custom_env=&current_definition=postgres-16&current_image_version=16.10"
+    );
+    if confirmed {
+        body.push_str("&confirmed=on");
+    }
+    body
+}
+
 /// Publishes a capabilities row that reports the 2.x generation for redis.
 async fn seed_datastore_capabilities(state: &AppState) {
     state.capabilities.ensure_loaded().await.expect("probe");
 }
 
-fn service_upgrade_options(restart_apps: bool) -> dokku_ui::domain::ServiceUpgradeOptions {
+fn service_upgrade_options(
+    restart_apps: bool,
+    force: bool,
+) -> dokku_ui::domain::ServiceUpgradeOptions {
     dokku_ui::domain::ServiceUpgradeOptions::parse(
         Some("redis"),
         Some("7.4.11"),
         None,
         None,
         restart_apps,
+        force,
         None,
         None,
         None,
@@ -2258,16 +2357,20 @@ fn upgrade_options_from_calls(client: &MockClient) -> dokku_ui::domain::ServiceU
 const REDIS_INFO_FULL: &str = "=====> candid redis service information\n       Config options:       --shm-size 1g --maxmemory 256mb\n       Shm size:             1g\n       Initial network:      internal\n       Post create network:  net-a,net-b\n       Post start network:   net-c\n       Dsn:                  redis://:XXXXXX@dokku-redis-candid:6379\n       Exposed ports:        -\n       Status:               running\n       Version:              redis:7.2.4\n";
 
 async fn wait_for_service_upgrade(client: &Arc<MockClient>) {
+    wait_for_upgrade(client, "redis", "candid").await;
+}
+
+async fn wait_for_upgrade(client: &Arc<MockClient>, plugin: &str, service: &str) {
     for _ in 0..200 {
         if client.calls().iter().any(|call| {
-            matches!(call, DokkuCommand::ServiceUpgrade { plugin, service, .. }
-                if plugin.as_str() == "redis" && service.as_str() == "candid")
+            matches!(call, DokkuCommand::ServiceUpgrade { plugin: called_plugin, service: called_service, .. }
+                if called_plugin.as_str() == plugin && called_service.as_str() == service)
         }) {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    panic!("service upgrade never ran");
+    panic!("service upgrade never ran: {plugin}:{service}");
 }
 
 async fn wait_for_stored_env(state: &AppState, expected: Option<&str>) {
@@ -2612,6 +2715,7 @@ async fn hx_upgrade_enqueues_and_records_env() {
                 Some("USER=alpha"),
                 None,
                 false,
+                false,
                 None,
                 None,
                 None,
@@ -2742,7 +2846,7 @@ async fn upgrade_ignores_restart_apps_on_the_bash_generation() {
         DokkuCommand::ServiceUpgrade {
             plugin: redis(),
             service: candid(),
-            options: service_upgrade_options(false),
+            options: service_upgrade_options(false, false),
         },
         Ok(DokkuOutput::ok("-----> Upgrading candid to redis:7.4.11\n")),
     );
@@ -2777,7 +2881,7 @@ async fn upgrade_keeps_restart_apps_on_the_datastore_generation() {
         DokkuCommand::ServiceUpgrade {
             plugin: redis(),
             service: candid(),
-            options: service_upgrade_options(true),
+            options: service_upgrade_options(true, false),
         },
         Ok(DokkuOutput::ok("-----> Upgrading candid to redis:7.4.11\n")),
     );
@@ -2808,6 +2912,264 @@ async fn upgrade_keeps_restart_apps_on_the_datastore_generation() {
 }
 
 #[tokio::test]
+async fn cross_major_upgrade_confirm_then_enqueues_restart_and_force() {
+    let client = postgres_datastore_stub(true).stub(
+        DokkuCommand::ServiceUpgrade {
+            plugin: postgres(),
+            service: logs_db(),
+            options: postgres_upgrade_options(true),
+        },
+        Ok(DokkuOutput::ok(
+            "-----> Upgrading openrouter-logs-db to postgres:19.0\n",
+        )),
+    );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    seed_datastore_capabilities(&state).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = service_shell_csrf_for(&app, &cookie, "postgres", "openrouter-logs-db").await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/services/postgres/openrouter-logs-db/upgrade",
+            cross_major_upgrade_body(&csrf, false),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-store"),
+        "the confirm can echo a revealed custom env"
+    );
+    let body = get_body(resp).await;
+    assert!(
+        body.contains("Upgrade openrouter-logs-db across major versions?"),
+        "{body}"
+    );
+    assert!(body.contains("postgres-16"), "{body}");
+    assert!(body.contains("postgres-19"), "{body}");
+    assert!(body.contains("--restart-apps"), "{body}");
+    assert!(body.contains("--force"), "{body}");
+    assert!(
+        body.contains(r#"name="confirmed" value="on""#),
+        "the confirm re-posts with confirmed=on: {body}"
+    );
+    assert!(
+        !client
+            .calls()
+            .iter()
+            .any(|call| matches!(call, DokkuCommand::ServiceUpgrade { .. })),
+        "the first submit must not enqueue the upgrade"
+    );
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/services/postgres/openrouter-logs-db/upgrade",
+            cross_major_upgrade_body(&csrf, true),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(run_url(&body).starts_with("/actions/runs/"), "{body}");
+    wait_for_upgrade(&client, "postgres", "openrouter-logs-db").await;
+    let options = upgrade_options_from_calls(&client);
+    assert!(options.restart_apps, "major migrations need the flag");
+    assert!(options.force, "the v0.13.0 binary needs --force");
+}
+
+#[tokio::test]
+async fn cross_major_upgrade_without_force_support_keeps_restart_apps_only() {
+    let client = postgres_datastore_stub(false).stub(
+        DokkuCommand::ServiceUpgrade {
+            plugin: postgres(),
+            service: logs_db(),
+            options: postgres_upgrade_options(false),
+        },
+        Ok(DokkuOutput::ok(
+            "-----> Upgrading openrouter-logs-db to postgres:19.0\n",
+        )),
+    );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    seed_datastore_capabilities(&state).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = service_shell_csrf_for(&app, &cookie, "postgres", "openrouter-logs-db").await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/services/postgres/openrouter-logs-db/upgrade",
+            cross_major_upgrade_body(&csrf, false),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(
+        !body.contains("--force"),
+        "the older 2.x binary must not receive an unknown flag: {body}"
+    );
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/services/postgres/openrouter-logs-db/upgrade",
+            cross_major_upgrade_body(&csrf, true),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    wait_for_upgrade(&client, "postgres", "openrouter-logs-db").await;
+    let options = upgrade_options_from_calls(&client);
+    assert!(options.restart_apps);
+    assert!(!options.force);
+}
+
+#[tokio::test]
+async fn same_major_postgres_upgrade_skips_the_confirm_and_force() {
+    let client = postgres_datastore_stub(true).stub(
+        DokkuCommand::ServiceUpgrade {
+            plugin: postgres(),
+            service: logs_db(),
+            options: dokku_ui::domain::ServiceUpgradeOptions::parse(
+                Some("postgres"),
+                Some("16.11"),
+                None,
+                None,
+                false,
+                false,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("options"),
+        },
+        Ok(DokkuOutput::ok(
+            "-----> Upgrading openrouter-logs-db to postgres:16.11\n",
+        )),
+    );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    seed_datastore_capabilities(&state).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = service_shell_csrf_for(&app, &cookie, "postgres", "openrouter-logs-db").await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/services/postgres/openrouter-logs-db/upgrade",
+            format!(
+                "csrf_token={csrf}&image=postgres&image_version=16.11&env_mode=replace&custom_env=&current_definition=postgres-16&current_image_version=16.10"
+            ),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(run_url(&body).starts_with("/actions/runs/"), "{body}");
+    wait_for_upgrade(&client, "postgres", "openrouter-logs-db").await;
+    let options = upgrade_options_from_calls(&client);
+    assert!(!options.restart_apps);
+    assert!(!options.force);
+}
+
+#[tokio::test]
+async fn cross_major_upgrade_on_the_bash_generation_is_refused() {
+    let client = MockClient::new()
+        .stub(
+            DokkuCommand::DokkuVersion,
+            Ok(DokkuOutput::ok(include_str!("fixtures/dokku_version.txt"))),
+        )
+        .stub(
+            DokkuCommand::PluginList,
+            Ok(DokkuOutput::ok(
+                "=====> Plugins\n  postgres 1.36.4 enabled dokku postgres service plugin\n",
+            )),
+        )
+        .stub(
+            DokkuCommand::ServiceList { plugin: postgres() },
+            Ok(DokkuOutput::ok(POSTGRES_LIST_LOGS_DB)),
+        );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    state.capabilities.ensure_loaded().await.expect("probe");
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = service_shell_csrf_for(&app, &cookie, "postgres", "openrouter-logs-db").await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/services/postgres/openrouter-logs-db/upgrade",
+            format!(
+                "csrf_token={csrf}&image=postgres&image_version=19.0&env_mode=replace&custom_env=&current_definition=&current_image_version=16.10"
+            ),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(
+        body.contains("cannot migrate data between major versions"),
+        "{body}"
+    );
+    assert!(
+        !client
+            .calls()
+            .iter()
+            .any(|call| matches!(call, DokkuCommand::ServiceUpgrade { .. })),
+        "the 1.x generation must not be enqueued"
+    );
+}
+
+#[tokio::test]
+async fn cross_major_upgrade_confirm_renders_a_full_page_without_htmx() {
+    let client = postgres_datastore_stub(true);
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    seed_datastore_capabilities(&state).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = service_shell_csrf_for(&app, &cookie, "postgres", "openrouter-logs-db").await;
+
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/services/postgres/openrouter-logs-db/upgrade",
+            cross_major_upgrade_body(&csrf, false),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("<!doctype html>"), "{body}");
+    assert!(
+        body.contains("Upgrade openrouter-logs-db across major versions?"),
+        "{body}"
+    );
+    assert!(body.contains("--restart-apps"), "{body}");
+    assert!(body.contains("--force"), "{body}");
+}
+
+#[tokio::test]
 async fn upgrade_uses_the_stored_env_when_the_card_is_masked() {
     let client = service_info_stub().stub(
         DokkuCommand::ServiceUpgrade {
@@ -2818,6 +3180,7 @@ async fn upgrade_uses_the_stored_env_when_the_card_is_masked() {
                 Some("7.4.11"),
                 Some("USER=alpha"),
                 None,
+                false,
                 false,
                 None,
                 None,
@@ -2866,6 +3229,7 @@ async fn failed_upgrade_keeps_the_previous_stored_env() {
                 Some("7.4.11"),
                 Some("USER=beta"),
                 None,
+                false,
                 false,
                 None,
                 None,

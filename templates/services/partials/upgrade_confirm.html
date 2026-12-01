@@ -1,0 +1,51 @@
+<div data-modal-confirm>
+  <div class="border-b border-slate-800 px-5 py-4">
+    <h2 class="text-sm font-medium text-white">{{ v.title }}</h2>
+  </div>
+  <div class="px-5 py-4">
+    <p class="text-xs text-slate-400">
+      Service: <span class="font-mono text-slate-200">{{ v.service }}</span>
+    </p>
+    <p class="mt-2 text-sm text-slate-300">
+      <span class="font-mono text-white">{{ v.current_definition }}</span>
+      <span class="text-slate-500">({{ v.current_version }})</span>
+      →
+      <span class="font-mono text-white">{{ v.target_definition }}</span>
+      <span class="text-slate-500">({{ v.target_version }})</span>
+    </p>
+    {% for warning in v.warnings %}
+    <p class="mt-1 text-xs text-amber-300/90">{{ warning }}</p>
+    {% endfor %}
+    <ol class="mt-3 space-y-2 text-sm">
+      {% for line in v.preview %}
+      <li>
+        <span class="text-slate-400">Upgrade image</span>
+        <code class="mt-1 block break-all rounded bg-slate-950 px-2 py-1 font-mono text-xs text-slate-200">dokku {{ line }}</code>
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="mt-3 text-xs text-slate-400">
+      This runs as one job. If the migration fails, the plugin puts the service back on
+      its current version; the run log shows where it stopped.
+    </p>
+    <form method="post" action="/services/{{ v.plugin }}/{{ v.service }}/upgrade"
+          hx-post="/services/{{ v.plugin }}/{{ v.service }}/upgrade"
+          hx-target="#modal-content" hx-swap="innerHTML" data-action-form class="mt-4">
+      <input type="hidden" name="csrf_token" value="{{ v.csrf_token }}">
+      <input type="hidden" name="confirmed" value="on">
+      {% for field in v.fields %}
+      <input type="hidden" name="{{ field.name }}" value="{{ field.value }}">
+      {% endfor %}
+      <div class="mt-4 flex justify-end gap-2">
+        <a href="/services/{{ v.plugin }}/{{ v.service }}"
+           class="rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">
+          Cancel
+        </a>
+        <button type="submit"
+                class="app-action rounded-md bg-red-700 px-4 py-2 text-sm font-medium on-accent hover:bg-red-800">
+          Upgrade and copy data
+        </button>
+      </div>
+    </form>
+  </div>
+</div>

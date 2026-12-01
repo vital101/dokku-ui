@@ -3,9 +3,9 @@
 //! 1.36.4, `mysql:upgrade` 1.44.3, `mongo:upgrade` 1.40.4) and the 2.x
 //! `dokku-datastore` generation (`redis:upgrade` 2.7.0). Reuses the
 //! create-option validators for `--image`/`--image-version`/`--custom-env`/
-//! `--config-options` and adds `--restart-apps`, `--shm-size`, and the three
-//! network flags. Every value is normalized to `None` when blank and validated
-//! to survive the SSH argv re-split.
+//! `--config-options` and adds `--restart-apps`, `--force`, `--shm-size`, and
+//! the three network flags. Every value is normalized to `None` when blank and
+//! validated to survive the SSH argv re-split.
 //!
 //! `--restart-apps` is a bare boolean on the 2.x generation. The 1.x
 //! generation documents it as a value flag, but its implementation calls the
@@ -14,6 +14,13 @@
 //! The upgrade handler only sets [`ServiceUpgradeOptions::restart_apps`] for
 //! hosts running the 2.x generation; see
 //! [`crate::domain::ServicePluginGeneration::supports_restart_apps`].
+//!
+//! `--force` is also a bare boolean and only exists on the 2.x
+//! `dokku-datastore` generation from v0.13.0. It lets a non-interactive
+//! upgrade export and import data that cannot be migrated in place, and lets a
+//! failed in-place migration fall back to the export/import path. The upgrade
+//! handler only sets [`ServiceUpgradeOptions::force`] when the host's
+//! `<plugin>:upgrade --help` probe advertises the flag.
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +35,10 @@ pub struct ServiceUpgradeOptions {
     pub base: ServiceCreateOptions,
     #[serde(default)]
     pub restart_apps: bool,
+    /// `--force`: export/import data that cannot be migrated in place without
+    /// prompting. Only emitted on hosts whose datastore binary advertises it.
+    #[serde(default)]
+    pub force: bool,
     #[serde(default)]
     pub shm_size: Option<String>,
     #[serde(default)]
@@ -46,6 +57,7 @@ impl ServiceUpgradeOptions {
         custom_env: Option<&str>,
         config_options: Option<&str>,
         restart_apps: bool,
+        force: bool,
         shm_size: Option<&str>,
         initial_network: Option<&str>,
         post_create_network: Option<&str>,
@@ -54,6 +66,7 @@ impl ServiceUpgradeOptions {
         let options = Self {
             base: ServiceCreateOptions::parse(image, image_version, custom_env, config_options)?,
             restart_apps,
+            force,
             shm_size: normalize(shm_size),
             initial_network: normalize(initial_network),
             post_create_network: normalize(post_create_network),
@@ -125,6 +138,9 @@ impl ServiceUpgradeOptions {
         if self.restart_apps {
             flags.push("--restart-apps".to_owned());
         }
+        if self.force {
+            flags.push("--force".to_owned());
+        }
         flags
     }
 
@@ -137,6 +153,62 @@ fn normalize(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
+}
+
+/// Leading numeric component of an image tag: `19.0`, `pg19`, and
+/// `16.10-bookworm` all yield their major. Moving aliases (`latest`) yield
+/// `None`, so the caller can leave the generation-specific behaviour alone.
+pub fn tag_major(tag: &str) -> Option<u64> {
+    let digits: String = tag
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+/// Trailing numeric component of a datastore definition: `postgres-16` and
+/// `postgres-pgvector-pg18` yield 16 and 18. A definition that is not split by
+/// major (`redis`) yields `None`.
+pub fn definition_major(definition: &str) -> Option<u64> {
+    definition
+        .rsplit(|c: char| !c.is_ascii_digit())
+        .next()
+        .filter(|digits| !digits.is_empty())
+        .and_then(|digits| digits.parse().ok())
+}
+
+/// Replaces the trailing major of a definition, for display:
+/// `postgres-16` -> `postgres-19`, `postgres-pgvector-pg18` ->
+/// `postgres-pgvector-pg19`.
+pub fn definition_for_major(definition: &str, major: u64) -> String {
+    let trimmed = definition.trim_end_matches(|c: char| c.is_ascii_digit());
+    if trimmed.len() == definition.len() {
+        if definition.is_empty() {
+            major.to_string()
+        } else {
+            format!("{definition}-{major}")
+        }
+    } else {
+        format!("{trimmed}{major}")
+    }
+}
+
+/// Whether an upgrade moves the service onto a definition with a different
+/// major. The current definition is authoritative when the 2.x report carries
+/// one; the current tag is the fallback for the 1.x generation.
+pub fn crosses_major_version(
+    current_definition: &str,
+    current_tag: &str,
+    target_tag: &str,
+) -> bool {
+    let current = if current_definition.trim().is_empty() {
+        tag_major(current_tag)
+    } else {
+        definition_major(current_definition)
+    };
+    let target = tag_major(target_tag);
+    matches!((current, target), (Some(current), Some(target)) if current != target)
 }
 
 /// Docker size strings (`1g`, `512m`, `1073741824`); quote/whitespace-free by
@@ -188,6 +260,7 @@ mod tests {
             Some("USER=alpha;HOST=beta"),
             Some("--log-level=debug"),
             true,
+            true,
             Some("1g"),
             Some("initial"),
             Some("post-create,other"),
@@ -214,6 +287,7 @@ mod tests {
                 "--post-start-network",
                 "post-start",
                 "--restart-apps",
+                "--force",
             ]
         );
         assert_eq!(options.redaction_fragments(), vec!["alpha", "beta"]);
@@ -226,6 +300,7 @@ mod tests {
             Some("7.4.11"),
             None,
             Some("  "),
+            false,
             false,
             Some(""),
             None,
@@ -249,6 +324,7 @@ mod tests {
                     None,
                     None,
                     false,
+                    false,
                     Some(shm),
                     None,
                     None,
@@ -265,6 +341,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    false,
                     false,
                     None,
                     Some(network),
@@ -298,12 +375,57 @@ mod tests {
     }
 
     #[test]
+    fn extracts_tag_and_definition_majors() {
+        for tag in ["19.0", "pg19", "16.10-bookworm", "v19"] {
+            assert!(tag_major(tag).is_some(), "{tag}");
+        }
+        assert_eq!(tag_major("19.0"), Some(19));
+        assert_eq!(tag_major("pg19"), Some(19));
+        assert_eq!(tag_major("16.10-bookworm"), Some(16));
+        assert_eq!(tag_major("latest"), None);
+        assert_eq!(tag_major(""), None);
+
+        assert_eq!(definition_major("postgres-16"), Some(16));
+        assert_eq!(definition_major("postgres-pgvector-pg18"), Some(18));
+        assert_eq!(definition_major("redis"), None);
+        assert_eq!(definition_major(""), None);
+    }
+
+    #[test]
+    fn detects_cross_major_from_definition_and_tag_fallback() {
+        assert!(crosses_major_version("postgres-16", "16.10", "19.0"));
+        assert!(!crosses_major_version("postgres-16", "16.10", "16.11"));
+        assert!(
+            !crosses_major_version("postgres-16", "16.10", ""),
+            "a blank target keeps the current definition"
+        );
+        assert!(
+            crosses_major_version("", "16.10", "19.0"),
+            "the 1.x generation has no definition line; the tag major is the fallback"
+        );
+        assert!(!crosses_major_version("redis", "7.4.11", "8.12.0"));
+        assert!(!crosses_major_version("postgres-16", "16.10", "latest"));
+    }
+
+    #[test]
+    fn builds_the_target_definition_for_display() {
+        assert_eq!(definition_for_major("postgres-16", 19), "postgres-19");
+        assert_eq!(
+            definition_for_major("postgres-pgvector-pg18", 19),
+            "postgres-pgvector-pg19"
+        );
+        assert_eq!(definition_for_major("postgres", 19), "postgres-19");
+        assert_eq!(definition_for_major("", 19), "19");
+    }
+
+    #[test]
     fn defers_base_flag_validation() {
         let err = ServiceUpgradeOptions::parse(
             Some("-rm"),
             None,
             None,
             None,
+            false,
             false,
             None,
             None,

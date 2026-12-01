@@ -242,6 +242,11 @@ pub struct ServiceInfo {
     pub service: String,
     pub status: String,
     pub version: String,
+    /// Datastore definition the 2.x report says the service runs
+    /// (`postgres-16`, `redis`). Empty on the 1.x generation, which has no
+    /// definition line; the upgrade path then falls back to the tag's major.
+    #[serde(default)]
+    pub definition: String,
     pub exposed_ports: String,
     pub internal_ip: String,
     pub id_short: String,
@@ -277,6 +282,7 @@ impl std::fmt::Debug for ServiceInfo {
             .field("service", &self.service)
             .field("status", &self.status)
             .field("version", &self.version)
+            .field("definition", &self.definition)
             .field("exposed_ports", &self.exposed_ports)
             .field("internal_ip", &self.internal_ip)
             .field("id_short", &self.id_short)
@@ -302,6 +308,7 @@ impl ServiceInfo {
             service: service.into(),
             status: String::new(),
             version: String::new(),
+            definition: String::new(),
             exposed_ports: String::new(),
             internal_ip: String::new(),
             id_short: String::new(),

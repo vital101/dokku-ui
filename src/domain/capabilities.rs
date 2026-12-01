@@ -125,6 +125,13 @@ pub fn parse_help_supports_tail(output: &str, command: &str) -> bool {
         .any(|line| line.contains(command) && (line.contains("--tail") || line.contains("-t")))
 }
 
+/// `<plugin>:upgrade --help` advertises the non-interactive export/import
+/// escape hatch. The flag only exists from `dokku-datastore` v0.13.0; older
+/// 2.x binaries auto-export without asking, so callers must not send it there.
+pub fn parse_upgrade_supports_force(output: &str) -> bool {
+    output.lines().any(|line| line.contains("--force"))
+}
+
 /// `dokku plugin:list` -> names of all *enabled* plugins (core, service, and
 /// community alike). Malformed lines are skipped.
 pub fn parse_plugin_names(output: &str) -> Vec<String> {
@@ -221,6 +228,9 @@ pub struct Capabilities {
     pub plugin_versions: std::collections::BTreeMap<String, String>,
     /// Help-command names of families whose `--help` advertises live tail.
     pub log_sources: Vec<String>,
+    /// Upgrade-capable plugins whose `<plugin>:upgrade --help` advertises
+    /// `--force` (datastore v0.13.0+). Sorted, so rows compare deterministically.
+    pub upgrade_force_plugins: Vec<String>,
 }
 
 impl Capabilities {
@@ -232,6 +242,15 @@ impl Capabilities {
             .get(plugin)
             .map(|version| crate::domain::ServicePluginGeneration::from_version(version))
             .unwrap_or_default()
+    }
+
+    /// Whether the host's `<plugin>:upgrade` advertises `--force`. A missing
+    /// row or an older 2.x binary is false: the upgrade handler then omits the
+    /// flag, and the older binary auto-exports where the newer one would ask.
+    pub fn supports_upgrade_force(&self, plugin: &str) -> bool {
+        self.upgrade_force_plugins
+            .iter()
+            .any(|candidate| candidate == plugin)
     }
 
     pub fn supports_command(&self, command: &DokkuCommand) -> Support {
@@ -305,6 +324,7 @@ mod tests {
             enabled_plugins: vec!["apps".into(), "logs".into(), "nginx-vhosts".into()],
             plugin_versions: Default::default(),
             log_sources: vec!["logs".into()],
+            upgrade_force_plugins: Vec::new(),
         }
     }
 
@@ -358,6 +378,23 @@ mod tests {
         assert!(parse_help_supports_tail(usage, "logs"));
         assert!(!parse_help_supports_tail("Usage: dokku logs <app>", "logs"));
         assert!(!parse_help_supports_tail("", "logs"));
+    }
+
+    #[test]
+    fn upgrade_help_detects_the_force_flag() {
+        let usage = "Usage:\n  dokku-datastore upgrade <datastore-type> <service-name> [flags]\n\nFlags:\n  -f, --force   export and import the data without asking\n";
+        assert!(parse_upgrade_supports_force(usage));
+        assert!(!parse_upgrade_supports_force("Usage: upgrade <service>"));
+        assert!(!parse_upgrade_supports_force(""));
+    }
+
+    #[test]
+    fn upgrade_force_support_is_per_plugin() {
+        let mut caps = capabilities();
+        caps.upgrade_force_plugins = vec!["postgres".into(), "redis".into()];
+        assert!(caps.supports_upgrade_force("postgres"));
+        assert!(caps.supports_upgrade_force("redis"));
+        assert!(!caps.supports_upgrade_force("mysql"));
     }
 
     #[test]
@@ -415,6 +452,7 @@ mod tests {
             enabled_plugins: Vec::new(),
             plugin_versions: Default::default(),
             log_sources: Vec::new(),
+            upgrade_force_plugins: Vec::new(),
         };
         assert_eq!(
             unknown.plugin_generation("redis"),
@@ -452,6 +490,7 @@ mod tests {
             enabled_plugins: vec!["apps".into(), "redis".into()],
             plugin_versions: Default::default(),
             log_sources: caps.log_sources,
+            upgrade_force_plugins: Vec::new(),
         };
         assert_eq!(
             caps.supports_command(&DokkuCommand::ServiceList {
@@ -468,6 +507,7 @@ mod tests {
             enabled_plugins: Vec::new(),
             plugin_versions: Default::default(),
             log_sources: Vec::new(),
+            upgrade_force_plugins: Vec::new(),
         };
         assert_eq!(
             caps.supports_command(&DokkuCommand::ServiceList {
@@ -492,6 +532,7 @@ mod tests {
             enabled_plugins: Vec::new(),
             plugin_versions: Default::default(),
             log_sources: Vec::new(),
+            upgrade_force_plugins: Vec::new(),
         };
         assert_eq!(unknown.supports_plugin("logs"), Support::Unknown);
     }
@@ -516,6 +557,7 @@ mod tests {
             enabled_plugins: Vec::new(),
             plugin_versions: Default::default(),
             log_sources: Vec::new(),
+            upgrade_force_plugins: Vec::new(),
         };
         assert_eq!(
             unknown.supports_requirement(&Requirement::Version {
@@ -543,6 +585,7 @@ mod tests {
             enabled_plugins: Vec::new(),
             plugin_versions: Default::default(),
             log_sources: Vec::new(),
+            upgrade_force_plugins: Vec::new(),
         };
         assert_eq!(
             unknown.supports_family(CapabilityFamily::Logs),

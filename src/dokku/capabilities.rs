@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 use crate::domain::ServicePluginGeneration;
 use crate::domain::capabilities::{
     Capabilities, CapabilityFamily, parse_dokku_version, parse_help_supports_tail,
-    parse_plugin_names, parse_plugin_versions,
+    parse_plugin_names, parse_plugin_versions, parse_upgrade_supports_force,
 };
 use crate::domain::command::DokkuCommand;
 use crate::storage::capabilities::{SqliteCapabilities, StoredCapabilities};
@@ -37,6 +37,11 @@ struct CapabilitiesPayload {
     #[serde(default)]
     plugin_versions: std::collections::BTreeMap<String, String>,
     log_sources: Vec<String>,
+    /// Upgrade-capable plugins whose help advertises `--force`. Absent on
+    /// rows written before the probe existed; they read as unsupported until
+    /// the next refresh rewrites them.
+    #[serde(default)]
+    upgrade_force_plugins: Vec<String>,
 }
 
 fn payload_from(capabilities: &Capabilities) -> CapabilitiesPayload {
@@ -47,6 +52,7 @@ fn payload_from(capabilities: &Capabilities) -> CapabilitiesPayload {
         plugins: capabilities.enabled_plugins.clone(),
         plugin_versions: capabilities.plugin_versions.clone(),
         log_sources: capabilities.log_sources.clone(),
+        upgrade_force_plugins: capabilities.upgrade_force_plugins.clone(),
     }
 }
 
@@ -59,6 +65,7 @@ fn capabilities_from(payload: &CapabilitiesPayload) -> Capabilities {
         enabled_plugins: payload.plugins.clone(),
         plugin_versions: payload.plugin_versions.clone(),
         log_sources: payload.log_sources.clone(),
+        upgrade_force_plugins: payload.upgrade_force_plugins.clone(),
     }
 }
 
@@ -79,6 +86,31 @@ pub async fn probe_capabilities(client: &dyn DokkuClient) -> Result<Capabilities
         .as_ref()
         .map(|output| parse_plugin_versions(&output.stdout))
         .unwrap_or_default();
+
+    // The 2.x datastore binary gained `--force` in v0.13.0, but the plugin
+    // version alone cannot tell the two binaries apart (master still reports
+    // 2.7.0). Probe the upgrade subcommand's help instead; a transient failure
+    // aborts the probe so a healthy row is not replaced with "unsupported".
+    let mut upgrade_force_plugins = Vec::new();
+    for plugin in crate::domain::ServicePlugin::all().filter(|plugin| plugin.supports_upgrade()) {
+        let Some(version) = plugin_versions.get(plugin.as_str()) else {
+            continue;
+        };
+        if ServicePluginGeneration::from_version(version) != ServicePluginGeneration::Datastore {
+            continue;
+        }
+        match client
+            .exec(&DokkuCommand::ServiceUpgradeHelp { plugin })
+            .await
+        {
+            Ok(output) if parse_upgrade_supports_force(&output.stdout) => {
+                upgrade_force_plugins.push(plugin.as_str().to_owned());
+            }
+            Err(err) if err.is_transient() => return Err(err),
+            _ => {}
+        }
+    }
+    upgrade_force_plugins.sort();
 
     let mut log_sources = Vec::new();
     for family in CapabilityFamily::all() {
@@ -103,6 +135,7 @@ pub async fn probe_capabilities(client: &dyn DokkuClient) -> Result<Capabilities
         enabled_plugins,
         plugin_versions,
         log_sources,
+        upgrade_force_plugins,
     })
 }
 
@@ -152,6 +185,15 @@ impl CapabilitiesStore {
             .await
             .map(|capabilities| capabilities.plugin_generation(plugin))
             .unwrap_or_default()
+    }
+
+    /// Whether the host's upgrade subcommand advertises `--force`. Missing
+    /// probe data degrades to false; the older 2.x binary auto-exports.
+    pub async fn supports_upgrade_force(&self, plugin: &str) -> bool {
+        self.current()
+            .await
+            .map(|capabilities| capabilities.supports_upgrade_force(plugin))
+            .unwrap_or(false)
     }
 
     /// Cold-start path: serve the shared row if any container has published
@@ -251,6 +293,10 @@ mod tests {
         }
     }
 
+    fn redis_plugin() -> crate::domain::ServicePlugin {
+        crate::domain::ServicePlugin::try_from("redis").expect("redis plugin")
+    }
+
     /// A client covering every probe command with fixture output.
     fn probed_client() -> MockClient {
         MockClient::new()
@@ -323,6 +369,28 @@ mod tests {
             caps.plugin_generation("mongo"),
             ServicePluginGeneration::Bash,
             "a plugin missing from the probe fails safe"
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_reads_upgrade_force_support_from_the_plugin_help() {
+        let plugin_list = "  redis 2.7.0 enabled dokku redis service plugin\n  postgres 1.36.4 enabled dokku postgres service plugin\n";
+        let client = probed_client()
+            .stub(DokkuCommand::PluginList, Ok(DokkuOutput::ok(plugin_list)))
+            .stub(
+                DokkuCommand::ServiceUpgradeHelp {
+                    plugin: redis_plugin(),
+                },
+                Ok(DokkuOutput::ok(
+                    "Flags:\n  -f, --force   export and import the data without asking\n",
+                )),
+            );
+        let caps = probe_capabilities(&client).await.expect("probe");
+        assert_eq!(caps.upgrade_force_plugins, vec!["redis"]);
+        assert!(caps.supports_upgrade_force("redis"));
+        assert!(
+            !caps.supports_upgrade_force("postgres"),
+            "the 1.x generation is not probed for a 2.x flag"
         );
     }
 

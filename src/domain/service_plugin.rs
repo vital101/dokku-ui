@@ -116,6 +116,15 @@ impl ServicePlugin {
         matches!(self.0, "postgres" | "mysql" | "redis" | "mongo")
     }
 
+    /// Whether the 2.x datastore splits this plugin's definitions by image
+    /// major (`postgres-16`, `postgres-19`). A move between those definitions
+    /// migrates data, which the CLI refuses without `--restart-apps`; the
+    /// single-definition plugins (`redis`, `mysql`, `mongo`) keep their data
+    /// path across a major tag bump.
+    pub fn splits_by_major(&self) -> bool {
+        matches!(self.0, "postgres")
+    }
+
     /// Where the service's data directory is mounted inside its container.
     /// Used by the stats script's `du`/`df` calls; verified against the
     /// installed plugin generations' `/proc/mounts` output (the added plugins
@@ -331,6 +340,23 @@ mod tests {
         // lands on the datastore generation.
         assert_eq!(ServicePluginGeneration::from_version("2.x"), Datastore);
         assert_eq!(ServicePluginGeneration::default(), Bash);
+    }
+
+    #[test]
+    fn only_postgres_splits_its_definitions_by_major() {
+        assert!(
+            ServicePlugin::try_from("postgres")
+                .expect("plugin")
+                .splits_by_major()
+        );
+        for plugin in ["redis", "mysql", "mongo"] {
+            assert!(
+                !ServicePlugin::try_from(plugin)
+                    .expect("plugin")
+                    .splits_by_major(),
+                "{plugin}"
+            );
+        }
     }
 
     #[test]

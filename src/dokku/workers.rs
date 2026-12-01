@@ -404,11 +404,25 @@ async fn precondition(state: &AppState, spec: &JobSpec) -> Result<(), DokkuError
     }
 }
 
+/// Clears the upgrade flags the host's current datastore binary does not
+/// accept. Pure, so the rehydration gate is pinned by a test rather than only
+/// by the async executor path.
+fn gate_upgrade_options(
+    options: &mut crate::domain::ServiceUpgradeOptions,
+    restart_apps_supported: bool,
+    force_supported: bool,
+) {
+    options.restart_apps &= restart_apps_supported;
+    options.force &= force_supported;
+}
+
 /// Rewrites a rehydrated plan's commands against the host's current plugin
 /// generation. A job persisted while `--restart-apps` was allowed (2.x) must
 /// not emit the flag on a host that is back on the 1.x generation, whose
 /// upgrade aborts with `ps_stop: command not found` whenever a linked app
-/// exists. `to_commands()` stays pure; this is the generation-aware gate.
+/// exists. A job persisted while `--force` was advertised must not emit it on
+/// an older 2.x binary that does not parse it. `to_commands()` stays pure;
+/// this is the generation-aware gate.
 async fn normalize_commands(
     state: &AppState,
     spec: &JobSpec,
@@ -417,12 +431,16 @@ async fn normalize_commands(
     let JobSpec::ServiceUpgrade { plugin, .. } = spec else {
         return commands;
     };
-    if state
+    let restart_apps_supported = state
         .capabilities
         .plugin_generation(plugin)
         .await
-        .supports_restart_apps()
-    {
+        .supports_restart_apps();
+    let force_supported = state
+        .capabilities
+        .supports_upgrade_force(plugin.as_str())
+        .await;
+    if restart_apps_supported && force_supported {
         return commands;
     }
     commands
@@ -433,7 +451,7 @@ async fn normalize_commands(
                 service,
                 mut options,
             } => {
-                options.restart_apps = false;
+                gate_upgrade_options(&mut options, restart_apps_supported, force_supported);
                 DokkuCommand::ServiceUpgrade {
                     plugin,
                     service,
@@ -584,5 +602,26 @@ mod tests {
         assert_eq!(retry_backoff(3), 20);
         assert_eq!(retry_backoff(7), 300);
         assert_eq!(retry_backoff(20), 300);
+    }
+
+    #[test]
+    fn upgrade_flags_are_cleared_when_the_host_no_longer_supports_them() {
+        let mut options = crate::domain::ServiceUpgradeOptions {
+            restart_apps: true,
+            force: true,
+            ..Default::default()
+        };
+        gate_upgrade_options(&mut options, false, false);
+        assert!(!options.restart_apps);
+        assert!(!options.force);
+
+        let mut options = crate::domain::ServiceUpgradeOptions {
+            restart_apps: true,
+            force: false,
+            ..Default::default()
+        };
+        gate_upgrade_options(&mut options, true, false);
+        assert!(options.restart_apps);
+        assert!(!options.force);
     }
 }

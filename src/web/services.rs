@@ -14,10 +14,13 @@ use crate::domain::image_tag::{docker_hub_repo, select_tags, split_image_ref};
 use crate::domain::job::{JobSpec, ServiceAction as JobServiceAction};
 use crate::domain::metrics::{MetricRange, MetricsView, build_metrics_view};
 use crate::domain::parse::{LOG_LINES_MAX, LOG_LINES_MIN, clamp_log_lines, parse_service_list};
+use crate::domain::redact_line;
 use crate::domain::service_create::ServiceCreateOptions;
 use crate::domain::service_name::ServiceName;
 use crate::domain::service_plugin::ServicePlugin;
-use crate::domain::service_upgrade::ServiceUpgradeOptions;
+use crate::domain::service_upgrade::{
+    ServiceUpgradeOptions, crosses_major_version, definition_for_major, definition_major, tag_major,
+};
 use crate::domain::types::ServiceInfo;
 use crate::error::AppError;
 use crate::storage::metrics::SqliteMetrics;
@@ -141,6 +144,46 @@ struct UpgradeTagsPartial {
 #[template(path = "services/partials/upgrade_env.html")]
 struct UpgradeEnvPartial {
     custom_env: String,
+}
+
+struct UpgradeHiddenField {
+    name: &'static str,
+    value: String,
+}
+
+/// Everything the cross-major upgrade confirm step shows. Shared by the htmx
+/// modal fragment and the no-JS full page (which includes the same partial).
+struct UpgradeConfirmView {
+    csrf_token: String,
+    plugin: ServicePlugin,
+    service: String,
+    title: String,
+    current_definition: String,
+    target_definition: String,
+    current_version: String,
+    target_version: String,
+    /// The exact argv the job will run, credentials redacted.
+    preview: Vec<String>,
+    warnings: Vec<String>,
+    fields: Vec<UpgradeHiddenField>,
+}
+
+#[derive(Template)]
+#[template(path = "services/partials/upgrade_confirm.html")]
+struct UpgradeConfirmPartial {
+    v: UpgradeConfirmView,
+}
+
+#[derive(Template)]
+#[template(path = "services/upgrade_confirm.html")]
+struct UpgradeConfirmPage<'a> {
+    email: &'a str,
+    csrf_token: &'a str,
+    flash: Option<&'a FlashMessage>,
+    plugin: ServicePlugin,
+    service: &'a str,
+    active_tab: &'static str,
+    v: UpgradeConfirmView,
 }
 
 #[derive(Template)]
@@ -829,6 +872,18 @@ pub struct UpgradeForm {
     post_create_network: String,
     #[serde(default)]
     post_start_network: String,
+    /// Current datastore definition from the 2.x info report (`postgres-16`);
+    /// empty on the 1.x generation, which has no definition line.
+    #[serde(default)]
+    current_definition: String,
+    /// Current image tag, used as the major fallback when `definition` is
+    /// unavailable.
+    #[serde(default)]
+    current_image_version: String,
+    /// Set by the cross-major confirm step. Without it the first submit only
+    /// renders the confirm view and enqueues nothing.
+    #[serde(default)]
+    confirmed: String,
 }
 
 fn opt(value: &str) -> Option<&str> {
@@ -838,6 +893,179 @@ fn opt(value: &str) -> Option<&str> {
 
 fn default_env_mode() -> String {
     "replace".to_owned()
+}
+
+fn is_confirmed(value: &str) -> bool {
+    matches!(value, "on" | "true" | "1")
+}
+
+/// Labels for the confirm/refusal copy. The 2.x report names the exact
+/// definition; the 1.x fallback derives one from the tag major.
+fn upgrade_definition_labels(
+    plugin: ServicePlugin,
+    current_definition: &str,
+    current_tag: &str,
+    target_tag: &str,
+) -> (String, String) {
+    let target_major = tag_major(target_tag);
+    let current = if current_definition.trim().is_empty() {
+        definition_major(current_definition)
+            .or_else(|| tag_major(current_tag))
+            .map(|major| format!("{plugin}-{major}"))
+            .unwrap_or_else(|| "the current definition".to_owned())
+    } else {
+        current_definition.trim().to_owned()
+    };
+    let target = target_major
+        .map(|major| definition_for_major(current_definition, major))
+        .map(|definition| {
+            if definition.starts_with(plugin.as_str()) {
+                definition
+            } else {
+                format!("{plugin}-{definition}")
+            }
+        })
+        .unwrap_or_else(|| "the target definition".to_owned());
+    (current, target)
+}
+
+/// Builds the confirm view. The options already carry the forced
+/// `--restart-apps` and capability-gated `--force`.
+fn upgrade_confirm_view(
+    csrf_token: String,
+    plugin: ServicePlugin,
+    service: &ServiceName,
+    form: &UpgradeForm,
+    options: &ServiceUpgradeOptions,
+) -> UpgradeConfirmView {
+    let (current_definition, target_definition) = upgrade_definition_labels(
+        plugin,
+        &form.current_definition,
+        &form.current_image_version,
+        &form.image_version,
+    );
+    let argv = DokkuCommand::ServiceUpgrade {
+        plugin,
+        service: service.clone(),
+        options: options.clone(),
+    }
+    .argv()
+    .join(" ");
+    let preview = vec![redact_line(&argv, &options.redaction_fragments())];
+    let mut warnings = vec![format!(
+        "Linked apps are stopped while the data is copied from {current_definition} to {target_definition}."
+    )];
+    warnings.push(
+        "If the data cannot be migrated in place, it is exported and imported; that needs free disk space at least the size of the data."
+            .to_owned(),
+    );
+    warnings.push(format!(
+        "The old data is kept beside the service until `dokku {plugin}:upgrade-cleanup {service}` is run."
+    ));
+    warnings.push(
+        "If the migration fails, the service is put back on the version it currently runs."
+            .to_owned(),
+    );
+
+    let mut fields = vec![
+        UpgradeHiddenField {
+            name: "image",
+            value: form.image.clone(),
+        },
+        UpgradeHiddenField {
+            name: "image_version",
+            value: form.image_version.clone(),
+        },
+        UpgradeHiddenField {
+            name: "custom_env",
+            value: form.custom_env.clone(),
+        },
+        UpgradeHiddenField {
+            name: "env_mode",
+            value: form.env_mode.clone(),
+        },
+        UpgradeHiddenField {
+            name: "config_options",
+            value: form.config_options.clone(),
+        },
+        UpgradeHiddenField {
+            name: "shm_size",
+            value: form.shm_size.clone(),
+        },
+        UpgradeHiddenField {
+            name: "initial_network",
+            value: form.initial_network.clone(),
+        },
+        UpgradeHiddenField {
+            name: "post_create_network",
+            value: form.post_create_network.clone(),
+        },
+        UpgradeHiddenField {
+            name: "post_start_network",
+            value: form.post_start_network.clone(),
+        },
+        UpgradeHiddenField {
+            name: "current_definition",
+            value: form.current_definition.clone(),
+        },
+        UpgradeHiddenField {
+            name: "current_image_version",
+            value: form.current_image_version.clone(),
+        },
+    ];
+    if form.restart_apps.is_some() {
+        fields.push(UpgradeHiddenField {
+            name: "restart_apps",
+            value: "on".to_owned(),
+        });
+    }
+
+    UpgradeConfirmView {
+        csrf_token,
+        plugin,
+        service: service.as_str().to_owned(),
+        title: format!("Upgrade {service} across major versions?"),
+        current_definition,
+        target_definition,
+        current_version: form.current_image_version.clone(),
+        target_version: form.image_version.clone(),
+        preview,
+        warnings,
+        fields,
+    }
+}
+
+/// Renders the cross-major confirm step: the htmx modal fragment or the no-JS
+/// full page. The response can echo a revealed custom env, so it is no-store.
+async fn upgrade_confirm_response(
+    state: &AppState,
+    session: &Session,
+    req: &HttpRequest,
+    plugin: ServicePlugin,
+    service: &ServiceName,
+    view: UpgradeConfirmView,
+) -> Result<HttpResponse, AppError> {
+    let mut response = if is_htmx(req) {
+        render(&UpgradeConfirmPartial { v: view })?
+    } else {
+        let user = current_user(state, session).await?;
+        let flash = take_flash(session);
+        let page_csrf = view.csrf_token.clone();
+        render(&UpgradeConfirmPage {
+            email: &user.email,
+            csrf_token: &page_csrf,
+            flash: flash.as_ref(),
+            plugin,
+            service: service.as_str(),
+            active_tab: "overview",
+            v: view,
+        })?
+    };
+    response.headers_mut().insert(
+        actix_web::http::header::CACHE_CONTROL,
+        actix_web::http::header::HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
 }
 
 /// Upgrades a service's image/version and re-applies env + config options.
@@ -880,13 +1108,50 @@ pub async fn upgrade(
     // core plugin no longer provides, aborting the upgrade whenever a linked
     // app exists. The checkbox is hidden there too; ignore it if it arrives.
     let generation = state.capabilities.plugin_generation(plugin.as_str()).await;
-    let restart_apps = form.restart_apps.is_some() && generation.supports_restart_apps();
+    // A move between major definitions (postgres-16 -> postgres-19) copies
+    // data, which the 2.x CLI refuses without `--restart-apps`. The 1.x bash
+    // plugin has no migration path at all, so refuse that before touching the
+    // host rather than recreate the container against the wrong data dir.
+    let crosses_major = plugin.splits_by_major()
+        && crosses_major_version(
+            &form.current_definition,
+            &form.current_image_version,
+            &form.image_version,
+        );
+    if crosses_major && !generation.supports_restart_apps() {
+        let (current, target) = upgrade_definition_labels(
+            plugin,
+            &form.current_definition,
+            &form.current_image_version,
+            &form.image_version,
+        );
+        let message = format!(
+            "This host runs the 1.x {plugin} plugin, which cannot migrate data between major versions. Moving {service} from {current} to {target} would recreate the container on the new major against the old data directory and fail to start. Upgrade the plugin to the 2.x dokku-datastore generation first."
+        );
+        if is_htmx(&req) {
+            return modal_error(message);
+        }
+        set_flash(&session, FlashLevel::Error, message);
+        return Ok(see_other(&detail_url(plugin, &service)));
+    }
+    let restart_apps =
+        generation.supports_restart_apps() && (form.restart_apps.is_some() || crosses_major);
+    // `--force` lets the non-interactive SSH run export/import data that has
+    // no in-place migration (postgres-19 today). Only send it when the host's
+    // upgrade help advertises it; the older 2.x binary auto-exports instead.
+    let force = crosses_major
+        && generation.supports_restart_apps()
+        && state
+            .capabilities
+            .supports_upgrade_force(plugin.as_str())
+            .await;
     let options = match ServiceUpgradeOptions::parse(
         opt(&form.image),
         opt(&form.image_version),
         custom_env.as_deref(),
         opt(&form.config_options),
         restart_apps,
+        force,
         opt(&form.shm_size),
         opt(&form.initial_network),
         opt(&form.post_create_network),
@@ -902,6 +1167,14 @@ pub async fn upgrade(
             return Ok(see_other(&detail_url(plugin, &service)));
         }
     };
+    // Cross-major upgrades get a two-step confirm: the first submit shows the
+    // exact argv and the downtime/data-copy warnings, and only a re-post with
+    // `confirmed=on` enqueues the job.
+    if crosses_major && !is_confirmed(&form.confirmed) {
+        let csrf_token = ensure_csrf(&session).await?;
+        let view = upgrade_confirm_view(csrf_token, plugin, &service, &form, &options);
+        return upgrade_confirm_response(&state, &session, &req, plugin, &service, view).await;
+    }
     let redactions = options.redaction_fragments();
     let refresh_url = format!("/services/{plugin}/{service}/partials/overview");
     let completion = RunCompletion {
