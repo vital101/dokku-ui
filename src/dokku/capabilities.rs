@@ -103,7 +103,14 @@ pub async fn probe_capabilities(client: &dyn DokkuClient) -> Result<Capabilities
             .exec(&DokkuCommand::ServiceUpgradeHelp { plugin })
             .await
         {
-            Ok(output) if parse_upgrade_supports_force(&output.stdout) => {
+            // The datastore binary's help goes to stderr (cli-skeleton's
+            // `--help` path); older/alternate builds may use stdout, so accept
+            // either rather than silently dropping `--force` and hanging on
+            // the export/import prompt.
+            Ok(output)
+                if parse_upgrade_supports_force(&output.stdout)
+                    || parse_upgrade_supports_force(&output.stderr) =>
+            {
                 upgrade_force_plugins.push(plugin.as_str().to_owned());
             }
             Err(err) if err.is_transient() => return Err(err),
@@ -381,9 +388,13 @@ mod tests {
                 DokkuCommand::ServiceUpgradeHelp {
                     plugin: redis_plugin(),
                 },
-                Ok(DokkuOutput::ok(
-                    "Flags:\n  -f, --force   export and import the data without asking\n",
-                )),
+                // The real binary prints help to stderr and exits 0.
+                Ok(DokkuOutput {
+                    exit_code: 0,
+                    stdout: String::new(),
+                    stderr: "Flags:\n  -f, --force   export and import the data without asking\n"
+                        .to_owned(),
+                }),
             );
         let caps = probe_capabilities(&client).await.expect("probe");
         assert_eq!(caps.upgrade_force_plugins, vec!["redis"]);
@@ -392,6 +403,21 @@ mod tests {
             !caps.supports_upgrade_force("postgres"),
             "the 1.x generation is not probed for a 2.x flag"
         );
+    }
+
+    #[tokio::test]
+    async fn probe_accepts_upgrade_force_from_stdout_too() {
+        let plugin_list = "  redis 2.7.0 enabled dokku redis service plugin\n";
+        let client = probed_client()
+            .stub(DokkuCommand::PluginList, Ok(DokkuOutput::ok(plugin_list)))
+            .stub(
+                DokkuCommand::ServiceUpgradeHelp {
+                    plugin: redis_plugin(),
+                },
+                Ok(DokkuOutput::ok("  -f, --force\n")),
+            );
+        let caps = probe_capabilities(&client).await.expect("probe");
+        assert_eq!(caps.upgrade_force_plugins, vec!["redis"]);
     }
 
     #[tokio::test]

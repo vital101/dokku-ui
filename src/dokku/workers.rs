@@ -579,6 +579,10 @@ pub fn spawn_worker(state: AppState, worker_id: &str) -> tokio::task::JoinHandle
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(WORKER_POLL).await;
+            // Sweep before reclaiming: a dead owner's run and job leases both
+            // expire on the same window, and retiring the run first makes the
+            // executor discard the reclaimed job instead of re-running it.
+            let _ = state.action_runs.sweep_orphans().await;
             let _ = state.jobs.reclaim_expired(JOB_LEASE_SECS).await;
             loop {
                 let claimed = state.jobs.claim(&worker_id, JOB_LEASE_SECS).await.ok();

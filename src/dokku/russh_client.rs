@@ -151,17 +151,20 @@ impl RusshClient {
             .await
             .map_err(|err| DokkuError::Connect(err.to_string()))?;
         // Commands that read stdin (ssh-keys:add) get their payload written
-        // and an EOF so the remote `read` returns.
+        // and an EOF so the remote `read` returns. Every other command also
+        // gets EOF: a mutating action has no timeout, so a remote prompt
+        // (`dokku-datastore` asking to export/import data) would otherwise
+        // wait forever while the run heartbeat keeps the row "running".
         if let Some(stdin) = stdin {
             channel
                 .data(stdin.as_bytes())
                 .await
                 .map_err(|err| DokkuError::Connect(err.to_string()))?;
-            channel
-                .eof()
-                .await
-                .map_err(|err| DokkuError::Connect(err.to_string()))?;
         }
+        channel
+            .eof()
+            .await
+            .map_err(|err| DokkuError::Connect(err.to_string()))?;
 
         let mut stdout = String::new();
         let mut stderr = String::new();

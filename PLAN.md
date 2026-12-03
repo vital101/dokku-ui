@@ -760,9 +760,13 @@ forces the option off on 1.x, so a stale form submission can never trigger it.
   `confirmed=on`. On `dokku-datastore` v0.13.0+ the export/import path also
   needs `--force` in a non-interactive SSH run; a `<plugin>:upgrade --help`
   capability probe records which plugins advertise it, and the handler only
-  sends it there (older 2.x binaries auto-export). The 1.x generation has no
-  data-migration path, so a cross-major upgrade is refused with guidance to
-  move the plugin to 2.x. The worker clears `force`/`restart_apps` at
+  sends it there (older 2.x binaries auto-export). The help goes to stderr, so
+  the probe reads both streams. Every SSH exec sends EOF for commands that do
+  not have a stdin payload, so a remote prompt returns instead of hanging a
+  timeout-less mutation; the worker also sweeps orphan runs before reclaiming
+  jobs so a dead owner's run is retired rather than retried. The 1.x generation
+  has no data-migration path, so a cross-major upgrade is refused with guidance
+  to move the plugin to 2.x. The worker clears `force`/`restart_apps` at
   rehydration when the host no longer advertises them.
 - **Not included**: changing to a wholly different image repository (use the
   create form) and per-scheduler-style properties.

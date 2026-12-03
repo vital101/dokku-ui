@@ -29,6 +29,9 @@ Llmb0f7XLvYo8YLAj4NDAAAAFWphY2tATWFjLmh5cGVyaW9uLmxhbg==
 
 struct FakeDokku {
     stdin: Arc<std::sync::Mutex<Vec<String>>>,
+    /// A command waiting for the client's EOF before it answers, like a
+    /// remote prompt that would otherwise block a timeout-less mutation.
+    eof_waiter: Option<ChannelId>,
 }
 
 impl server::Handler for FakeDokku {
@@ -63,6 +66,20 @@ impl server::Handler for FakeDokku {
         session.data(channel, "-----> Importing SSH key...\n")?;
         session.exit_status_request(channel, 0)?;
         session.close(channel)?;
+        Ok(())
+    }
+
+    async fn channel_eof(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if self.eof_waiter == Some(channel) {
+            self.eof_waiter = None;
+            session.data(channel, "saw eof\n")?;
+            session.exit_status_request(channel, 0)?;
+            session.close(channel)?;
+        }
         Ok(())
     }
 
@@ -129,6 +146,12 @@ impl server::Handler for FakeDokku {
             "apps:report myapp --format json" => {
                 tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                 session.exit_status_request(channel, 0)?;
+            }
+            // Wait for the client's EOF before answering, mirroring a remote
+            // prompt that reads stdin.
+            "ps:stop eof" => {
+                self.eof_waiter = Some(channel);
+                return Ok(());
             }
             _ => {
                 session.extended_data(channel, 1, "unknown command\n")?;
@@ -237,6 +260,28 @@ async fn viewer_disconnect_aborts_the_channel_but_keeps_the_session() {
         "{err:?}"
     );
     assert!(session_ok, "the shared session survives the channel abort");
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn exec_sends_eof_so_a_remote_prompt_returns() {
+    let (addr, server, _connections) = spawn_fake_dokku().await;
+
+    let dir = TempDir::new().expect("temp dir");
+    let key_path = dir.path().join("id_ed25519");
+    std::fs::write(&key_path, CLIENT_KEY).expect("write key");
+
+    let client = client(addr, &key_path).await;
+    let app = dokku_ui::domain::AppName::try_from("eof").expect("app name");
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        client.exec(&DokkuCommand::PsStop { app }),
+    )
+    .await
+    .expect("EOF unblocks the remote prompt")
+    .expect("ps:stop succeeds");
+    assert_eq!(output.stdout, "saw eof\n");
 
     server.abort();
 }
@@ -554,7 +599,15 @@ async fn spawn_fake_dokku_with_stdin() -> (
             let config = config.clone();
             let stdin = stdin_for_task.clone();
             tokio::spawn(async move {
-                let _ = server::run_stream(config, stream, FakeDokku { stdin }).await;
+                let _ = server::run_stream(
+                    config,
+                    stream,
+                    FakeDokku {
+                        stdin,
+                        eof_waiter: None,
+                    },
+                )
+                .await;
             });
         }
     });

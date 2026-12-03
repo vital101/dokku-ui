@@ -2282,9 +2282,13 @@ fn postgres_datastore_stub(force_supported: bool) -> MockClient {
     if force_supported {
         client.stub(
             DokkuCommand::ServiceUpgradeHelp { plugin: postgres() },
-            Ok(DokkuOutput::ok(
-                "Flags:\n  -f, --force   export and import the data without asking\n",
-            )),
+            // The real datastore binary writes `--help` to stderr.
+            Ok(DokkuOutput {
+                exit_code: 0,
+                stdout: String::new(),
+                stderr: "Flags:\n  -f, --force   export and import the data without asking\n"
+                    .to_owned(),
+            }),
         )
     } else {
         client

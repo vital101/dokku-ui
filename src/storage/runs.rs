@@ -565,7 +565,10 @@ impl SqliteRunsRepo {
             .unwrap_or(fallback)
     }
 
-    async fn sweep_orphans(&self) -> Result<(), sqlx::Error> {
+    /// Fails running runs whose owner stopped heartbeating. Called on every
+    /// insert and by the background worker, so a container restart clears a
+    /// stuck run without waiting for the next user action.
+    pub async fn sweep_orphans(&self) -> Result<(), sqlx::Error> {
         let now = now_epoch();
         let data = serde_json::to_string(&interrupted_outcome()).map_err(serde_err)?;
         sqlx::query(
