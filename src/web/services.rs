@@ -953,17 +953,21 @@ fn upgrade_confirm_view(
     .join(" ");
     let preview = vec![redact_line(&argv, &options.redaction_fragments())];
     let mut warnings = vec![format!(
-        "Linked apps are stopped while the data is copied from {current_definition} to {target_definition}."
+        "Linked Dokku apps are stopped while the data is copied from {current_definition} to {target_definition}. Stop any other writer first: exposed clients, cron jobs, and apps outside Dokku are not stopped by `--restart-apps`."
     )];
     warnings.push(
-        "If the data cannot be migrated in place, it is exported and imported; that needs free disk space at least the size of the data."
+        "If the data cannot be migrated in place, it is exported and imported. Reserve free disk for the dump and the new cluster on top of the old data — plan for roughly twice the database size."
+            .to_owned(),
+    );
+    warnings.push(
+        "Take a tested backup first. The kept-aside old data is a rollback aid, not a substitute for a backup."
             .to_owned(),
     );
     warnings.push(format!(
-        "The old data is kept beside the service until `dokku {plugin}:upgrade-cleanup {service}` is run."
+        "The old data is kept beside the service until `dokku {plugin}:upgrade-cleanup {service}` is run. Do not run cleanup until the new version is verified."
     ));
     warnings.push(
-        "If the migration fails, the service is put back on the version it currently runs."
+        "If the migration fails, the plugin tries to put the service back on its current version; the run log says whether the rollback succeeded."
             .to_owned(),
     );
 

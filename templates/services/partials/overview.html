@@ -257,7 +257,8 @@
         with the exact command first. If the data cannot be migrated in place it is
         exported and imported, the old data is kept beside the service until
         <span class="font-mono">{{ plugin }}:upgrade-cleanup</span>, and the copy needs
-        free disk space at least the size of the data.
+        free disk for the dump and the new cluster — plan for roughly twice the database
+        size. Take a tested backup first and stop any writer outside Dokku.
       </p>
       {% else %}
       <p class="text-xs text-amber-400">
