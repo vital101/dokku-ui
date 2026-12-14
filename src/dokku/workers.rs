@@ -111,6 +111,7 @@ async fn execute_job(state: AppState, job_id: String, owner: String) {
             };
             record_service_image_config(&state, &job.payload.plan).await;
             record_deploy_outcomes(&state, &job.payload.plan, true).await;
+            maybe_spawn_capabilities_refresh(&state, &job.payload.plan);
             maybe_spawn_health_check(&state, &job.payload.plan);
             refresh_after(&state, &job.run_id, job.payload.completion.refresh).await;
             let _ = state.jobs.complete(&job_id).await;
@@ -349,6 +350,29 @@ async fn record_service_image_config(state: &AppState, plan: &[JobSpec]) {
             _ => {}
         }
     }
+}
+
+/// A successful plugin install/update changes the host's plugin inventory,
+/// which the shared capabilities row drives (service-nav gating, datastore
+/// generation). Re-probe now instead of leaving the new plugin invisible
+/// until the next refresher tick; failures keep the last good row. Spawned
+/// like the deploy health check so the probe (several SSH execs) never
+/// delays the run's `done` event.
+fn maybe_spawn_capabilities_refresh(state: &AppState, plan: &[JobSpec]) {
+    if !plan.iter().any(|spec| {
+        matches!(
+            spec,
+            JobSpec::PluginInstall { .. } | JobSpec::PluginUpdate { .. }
+        )
+    }) {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        if let Err(err) = state.capabilities.refresh().await {
+            tracing::warn!(error = %err, "capabilities refresh after plugin change failed");
+        }
+    });
 }
 
 async fn put_service_env(state: &AppState, plugin: &str, service: &str, custom_env: &str) {

@@ -350,6 +350,19 @@ pub enum DokkuCommand {
         container: String,
     },
     PluginList,
+    PluginInstall {
+        url: String,
+        /// `--name` override; `None` lets dokku derive the name from the URL.
+        name: Option<String>,
+        /// `--committish` pin (branch/tag/commit); `None` follows the default.
+        committish: Option<String>,
+    },
+    PluginUpdate {
+        name: String,
+        /// Optional committish pin; `None` updates to the previously pinned
+        /// or default ref.
+        committish: Option<String>,
+    },
     SshKeysList,
     SshKeysAdd {
         name: String,
@@ -942,6 +955,33 @@ impl DokkuCommand {
                 container.clone(),
             ],
             DokkuCommand::PluginList => vec!["plugin:list".into()],
+            DokkuCommand::PluginInstall {
+                url,
+                name,
+                committish,
+            } => {
+                // `plugin:install <url> [--committish X] [--name Y]` (0.38.4
+                // `download_and_enable_plugin`): `--core` and
+                // `--skip-install-trigger` are never sent by the UI.
+                let mut argv = vec!["plugin:install".into(), url.clone()];
+                if let Some(committish) = committish {
+                    argv.push("--committish".into());
+                    argv.push(committish.clone());
+                }
+                if let Some(name) = name {
+                    argv.push("--name".into());
+                    argv.push(name.clone());
+                }
+                argv
+            }
+            DokkuCommand::PluginUpdate { name, committish } => {
+                // `plugin:update <name> [committish]` (0.38.4 subcommand).
+                let mut argv = vec!["plugin:update".into(), name.clone()];
+                if let Some(committish) = committish {
+                    argv.push(committish.clone());
+                }
+                argv
+            }
             DokkuCommand::SshKeysList => vec!["ssh-keys:list".into()],
             DokkuCommand::SshKeysAdd { name } => {
                 vec!["ssh-keys:add".into(), name.clone()]
@@ -1236,6 +1276,8 @@ impl DokkuCommand {
             | DokkuCommand::Logs { follow: true, .. }
             | DokkuCommand::NginxAccessLogs { follow: true, .. }
             | DokkuCommand::NginxErrorLogs { follow: true, .. }
+            | DokkuCommand::PluginInstall { .. }
+            | DokkuCommand::PluginUpdate { .. }
             | DokkuCommand::ServiceLogs { follow: true, .. } => CommandTimeout::Indefinite,
             DokkuCommand::ServiceDataUsage { .. } => {
                 CommandTimeout::Slow(Duration::from_secs(DATA_SAMPLE_TIMEOUT_SECS))
@@ -1255,6 +1297,23 @@ impl DokkuCommand {
                 | DokkuCommand::NginxAccessLogs { follow: true, .. }
                 | DokkuCommand::NginxErrorLogs { follow: true, .. }
                 | DokkuCommand::ServiceLogs { follow: true, .. }
+        )
+    }
+
+    /// Whether dokku 0.38.4's main script refuses this command unless the
+    /// effective user is root (`This command must be run as root`): every
+    /// `plugin:*` command except `plugin:list`/`plugin:help`, plus
+    /// `ssh-keys:add`/`ssh-keys:remove`. `RusshClient` routes these over a
+    /// dedicated root SSH session when one is configured
+    /// (`DOKKU_ROOT_SSH_USER`); otherwise they run on the main connection
+    /// and dokku's own error surfaces in the run log.
+    pub fn requires_root(&self) -> bool {
+        matches!(
+            self,
+            DokkuCommand::PluginInstall { .. }
+                | DokkuCommand::PluginUpdate { .. }
+                | DokkuCommand::SshKeysAdd { .. }
+                | DokkuCommand::SshKeysRemove { .. }
         )
     }
 
@@ -1314,6 +1373,11 @@ impl DokkuCommand {
             | DokkuCommand::LetsencryptSet { .. } => Requirement::Plugin {
                 name: "letsencrypt".to_owned(),
             },
+            // The `plugin` plugin is core dokku; its commands are gated by
+            // the root check (see `requires_root`), not by capability.
+            DokkuCommand::PluginList
+            | DokkuCommand::PluginInstall { .. }
+            | DokkuCommand::PluginUpdate { .. } => Requirement::Core,
             _ => Requirement::Core,
         }
     }
@@ -1811,6 +1875,79 @@ mod tests {
     #[test]
     fn plugin_list_argv() {
         assert_eq!(DokkuCommand::PluginList.argv(), vec!["plugin:list"]);
+    }
+
+    #[test]
+    fn plugin_install_argv_shapes() {
+        let url = "https://github.com/dokku/dokku-redis.git".to_owned();
+        assert_eq!(
+            DokkuCommand::PluginInstall {
+                url: url.clone(),
+                name: None,
+                committish: None,
+            }
+            .argv(),
+            vec!["plugin:install", url.as_str()]
+        );
+        assert_eq!(
+            DokkuCommand::PluginInstall {
+                url: url.clone(),
+                name: Some("redis".into()),
+                committish: Some("1.42.1".into()),
+            }
+            .argv(),
+            vec![
+                "plugin:install",
+                url.as_str(),
+                "--committish",
+                "1.42.1",
+                "--name",
+                "redis"
+            ]
+        );
+    }
+
+    #[test]
+    fn plugin_update_argv_shapes() {
+        assert_eq!(
+            DokkuCommand::PluginUpdate {
+                name: "redis".into(),
+                committish: None,
+            }
+            .argv(),
+            vec!["plugin:update", "redis"]
+        );
+        assert_eq!(
+            DokkuCommand::PluginUpdate {
+                name: "redis".into(),
+                committish: Some("2.0.0".into()),
+            }
+            .argv(),
+            vec!["plugin:update", "redis", "2.0.0"]
+        );
+    }
+
+    #[test]
+    fn plugin_commands_have_no_timeout_and_require_root() {
+        for command in [
+            DokkuCommand::PluginInstall {
+                url: "https://example.com/x.git".into(),
+                name: None,
+                committish: None,
+            },
+            DokkuCommand::PluginUpdate {
+                name: "redis".into(),
+                committish: None,
+            },
+        ] {
+            assert_eq!(command.timeout(), CommandTimeout::Indefinite);
+            assert!(command.requires_root());
+            assert_eq!(command.requirement(), Requirement::Core);
+        }
+        // Listing is exempt from dokku's root gate.
+        assert!(!DokkuCommand::PluginList.requires_root());
+        assert!(DokkuCommand::SshKeysAdd { name: "ci".into() }.requires_root());
+        assert!(DokkuCommand::SshKeysRemove { name: "ci".into() }.requires_root());
     }
 
     #[test]

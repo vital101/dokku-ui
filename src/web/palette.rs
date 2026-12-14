@@ -54,6 +54,7 @@ pub async fn palette(
         items.push(item("Users", "/users", "Navigate"));
         items.push(item("SSH keys", "/keys", "Navigate"));
         items.push(item("Settings", "/settings", "Navigate"));
+        items.push(item("Plugins", "/plugins", "Navigate"));
     }
     for app in &snapshot.apps {
         if instance.app_is_hidden(app) {

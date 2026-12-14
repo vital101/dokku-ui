@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block title %}Plugins — Dokku UI{% endblock %}
+{% block heading %}Plugins{% endblock %}
+
+{% block content %}
+<p class="text-sm text-slate-400">
+  Plugins installed on this dokku host. Add one from the catalog (or a custom
+  git URL), or update an installed third-party plugin. Removing a plugin is
+  terminal-only: <span class="font-mono">sudo dokku plugin:uninstall &lt;name&gt;</span>.
+</p>
+
+<div id="app-panel" class="mt-6"
+     hx-get="/plugins/partials/list"
+     hx-trigger="load"
+     hx-swap="innerHTML">
+  {% include "partials/loading.html" %}
+</div>
+
+{% include "partials/modal.html" %}
+{% endblock %}

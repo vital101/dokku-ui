@@ -1,0 +1,113 @@
+<div class="space-y-6">
+  {% if can_manage %}
+  <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
+    <h2 class="text-sm font-medium text-white">Add a plugin</h2>
+    <form method="post" action="/plugins/install"
+          hx-post="/plugins/install" hx-target="#modal-content" hx-swap="innerHTML"
+          data-action-form class="mt-3 grid gap-3 sm:grid-cols-2">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="sm:col-span-2">
+        <label for="plugin-catalog" class="block text-xs font-medium text-slate-300">Catalog</label>
+        <select id="plugin-catalog" name="catalog" class="field mt-1">
+          <option value="">Other… (custom URL below)</option>
+          {% for entry in catalog %}
+          <option value="{{ entry.name }}" {% if entry.installed %}disabled{% endif %}>
+            {{ entry.name }}{% if entry.installed %} — {{ entry.state_label }}{% else %} — {{ entry.description }}{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="sm:col-span-2">
+        <label for="plugin-url" class="block text-xs font-medium text-slate-300">Custom plugin URL (Other… only)</label>
+        <input id="plugin-url" name="url" type="text"
+               placeholder="https://github.com/org/dokku-myplugin.git"
+               class="field mt-1 font-mono text-xs">
+      </div>
+      <div>
+        <label for="plugin-name" class="block text-xs font-medium text-slate-300">Name override (optional)</label>
+        <input id="plugin-name" name="name" type="text"
+               placeholder="myplugin"
+               class="field mt-1">
+      </div>
+      <div>
+        <label for="plugin-committish" class="block text-xs font-medium text-slate-300">Committish — branch, tag or commit (optional)</label>
+        <input id="plugin-committish" name="committish" type="text"
+               placeholder="main"
+               class="field mt-1 font-mono text-xs">
+      </div>
+      <div class="sm:col-span-2">
+        <button type="submit"
+                class="app-action rounded-md bg-blue-600 px-4 py-2 text-sm font-medium on-accent hover:bg-blue-700">
+          <span class="app-action-label">Install plugin</span>
+        </button>
+        <p class="mt-2 text-xs text-slate-400">
+          Installing runs the repository's install trigger as root on the host —
+          only install plugins you trust. The name is derived from the URL
+          unless overridden.
+        </p>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if plugins.is_empty() %}
+  <div class="rounded-lg border border-dashed border-slate-800 p-10 text-center">
+    <p class="text-sm text-slate-400">No plugins were reported by <span class="font-mono">plugin:list</span>.</p>
+  </div>
+  {% else %}
+  <div class="overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50">
+    <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-400">
+        <tr>
+          <th class="px-4 py-3">Plugin</th>
+          <th class="px-4 py-3">Version</th>
+          <th class="px-4 py-3">Status</th>
+          <th class="px-4 py-3">Description</th>
+          <th class="px-4 py-3"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for plugin in plugins %}
+        <tr class="border-b border-slate-800/50 last:border-0">
+          <td class="px-4 py-3 font-mono text-xs font-medium text-white">{{ plugin.name }}</td>
+          <td class="px-4 py-3 font-mono text-xs text-slate-300">{{ plugin.version }}</td>
+          <td class="px-4 py-3 text-xs text-slate-300">
+            {% if plugin.is_core %}Core{% else if plugin.enabled %}Enabled{% else %}Disabled{% endif %}
+          </td>
+          <td class="max-w-80 px-4 py-3 text-xs text-slate-400">{{ plugin.description }}</td>
+          <td class="px-4 py-3">
+            {% if plugin.can_update %}
+            {% if can_manage %}
+            <form method="post" action="/plugins/update"
+                  hx-post="/plugins/update" hx-target="#modal-content" hx-swap="innerHTML"
+                  data-action-form class="flex items-center justify-end gap-2">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="name" value="{{ plugin.name }}">
+              <input type="text" name="committish" placeholder="tag / branch (optional)"
+                     aria-label="Committish for {{ plugin.name }}"
+                     class="field w-44 font-mono text-xs">
+              <button type="submit"
+                      class="app-action shrink-0 rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
+                <span class="app-action-label">Update</span>
+              </button>
+            </form>
+            {% endif %}
+            {% else if plugin.is_core %}
+            <span class="text-xs text-slate-500">update dokku instead</span>
+            {% else %}
+            <span class="text-xs text-slate-500">disabled</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <p class="text-xs text-slate-500">
+    To remove a plugin, run <span class="font-mono text-slate-300">sudo dokku plugin:uninstall &lt;name&gt;</span> in a terminal.
+  </p>
+</div>

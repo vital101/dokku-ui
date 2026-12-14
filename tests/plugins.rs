@@ -1,0 +1,822 @@
+mod common;
+
+use std::time::Duration;
+
+use actix_web::cookie::Cookie;
+use actix_web::http::StatusCode;
+use actix_web::test;
+
+use common::{
+    complete_setup, extract_csrf, form_request, get_body, login, run_url, seed_user_with_role,
+    test_state_with_shared_client,
+};
+
+use dokku_ui::auth::rbac::Role;
+use dokku_ui::dokku::{DokkuError, DokkuOutput, MockClient};
+use dokku_ui::domain::command::DokkuCommand;
+use dokku_ui::web::build_app;
+
+const PLUGIN_LIST: &str = include_str!("fixtures/plugin_list.txt");
+
+/// The fixture list plus one disabled third-party plugin.
+fn plugin_list() -> String {
+    format!("{PLUGIN_LIST}  oldplugin          0.1.0 disabled    some disabled plugin\n")
+}
+
+fn plugins_client() -> MockClient {
+    MockClient::new().stub(DokkuCommand::PluginList, Ok(DokkuOutput::ok(plugin_list())))
+}
+
+fn hx_form_request(path: &str, body: String) -> actix_web::test::TestRequest {
+    form_request(path, body).insert_header(("HX-Request", "true"))
+}
+
+async fn plugins_csrf<B, E>(
+    app: &impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = actix_web::dev::ServiceResponse<B>,
+        Error = E,
+    >,
+    cookie: &Cookie<'static>,
+) -> String
+where
+    B: actix_web::body::MessageBody,
+    E: std::fmt::Debug,
+{
+    let resp = test::call_service(
+        app,
+        test::TestRequest::get()
+            .uri("/plugins")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    extract_csrf(&get_body(resp).await)
+}
+
+async fn sse_events<B, E>(
+    app: &impl actix_web::dev::Service<
+        actix_http::Request,
+        Response = actix_web::dev::ServiceResponse<B>,
+        Error = E,
+    >,
+    uri: &str,
+    cookie: &Cookie<'static>,
+) -> String
+where
+    B: actix_web::body::MessageBody,
+    E: std::fmt::Debug,
+{
+    let resp = test::call_service(
+        app,
+        test::TestRequest::get()
+            .uri(uri)
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    get_body(resp).await
+}
+
+fn install_call(url: &str, name: Option<&str>, committish: Option<&str>) -> DokkuCommand {
+    DokkuCommand::PluginInstall {
+        url: url.to_owned(),
+        name: name.map(str::to_owned),
+        committish: committish.map(str::to_owned),
+    }
+}
+
+#[tokio::test]
+async fn plugins_shell_renders_panel() {
+    let (state, _client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("<!doctype html>"), "full page");
+    assert!(body.contains(r#"hx-get="/plugins/partials/list""#));
+    assert!(body.contains("Plugins"));
+}
+
+#[tokio::test]
+async fn plugins_partial_lists_plugins_and_catalog() {
+    let (state, _client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+
+    assert!(
+        !body.contains("<!doctype html>"),
+        "fragment, not a full page"
+    );
+    // Core plugin: badged, no update form.
+    assert!(body.contains("apps"), "{body}");
+    assert!(body.contains("Core"));
+    assert!(
+        !body.contains(r#"name="name" value="apps""#),
+        "core plugins get no update form: {body}"
+    );
+    // Third-party enabled plugins get an update form.
+    assert!(body.contains(r#"hx-post="/plugins/update""#), "{body}");
+    assert!(body.contains(r#"value="letsencrypt""#));
+    assert!(body.contains(r#"value="redis""#));
+    // Disabled plugin row is listed as disabled with no update form.
+    assert!(body.contains("oldplugin"));
+    assert!(body.contains("Disabled"));
+    assert!(!body.contains(r#"value="oldplugin""#));
+    // Catalog: installed entries disabled + labelled, others selectable.
+    assert!(body.contains("redis — installed"), "{body}");
+    assert!(
+        body.contains(r#"<option value="mariadb""#),
+        "{body} disagrees"
+    );
+    assert!(!body.contains(r#"<option value="mariadb" disabled""#));
+    // Removal stays terminal-only.
+    assert!(body.contains("plugin:uninstall"));
+    assert!(body.contains(r#"hx-post="/plugins/install""#));
+}
+
+#[tokio::test]
+async fn plugins_partial_returns_retry_card_when_list_fails() {
+    let client = MockClient::new().stub(
+        DokkuCommand::PluginList,
+        Err(DokkuError::Exit {
+            code: 1,
+            stderr: "boom".into(),
+        }),
+    );
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "200 so htmx swaps it in");
+    let body = get_body(resp).await;
+    assert!(body.contains("Could not load this section."));
+    assert!(body.contains(r#"hx-get="/plugins/partials/list""#));
+    assert!(body.contains("boom"));
+}
+
+#[tokio::test]
+async fn plugins_are_admin_only() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    seed_user_with_role(
+        &state,
+        "operator@example.com",
+        "correct-horse-battery",
+        Role::Operator,
+    )
+    .await;
+    seed_user_with_role(
+        &state,
+        "viewer@example.com",
+        "correct-horse-battery",
+        Role::Viewer,
+    )
+    .await;
+    let app = test::init_service(build_app(state)).await;
+
+    for (email, _role) in [
+        ("operator@example.com", Role::Operator),
+        ("viewer@example.com", Role::Viewer),
+    ] {
+        let cookie = login(&app, email, "correct-horse-battery").await;
+        for path in ["/plugins", "/plugins/partials/list"] {
+            let resp = test::call_service(
+                &app,
+                test::TestRequest::get()
+                    .uri(path)
+                    .cookie(cookie.clone())
+                    .to_request(),
+            )
+            .await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::FORBIDDEN,
+                "GET {path} as {email}"
+            );
+        }
+        // A POST carrying a *valid* CSRF token (from the dashboard, which
+        // these roles may load) still never reaches the handler.
+        let resp = test::call_service(
+            &app,
+            test::TestRequest::get()
+                .uri("/")
+                .cookie(cookie.clone())
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let csrf = extract_csrf(&get_body(resp).await);
+
+        let resp = test::call_service(
+            &app,
+            hx_form_request(
+                "/plugins/install",
+                format!("csrf_token={csrf}&catalog=mariadb&url=&name=&committish=&confirmed=on"),
+            )
+            .cookie(cookie)
+            .to_request(),
+        )
+        .await;
+        let body = get_body(resp).await;
+        assert!(
+            !body.contains("data-run-url"),
+            "no run for non-admins: {body}"
+        );
+        assert!(body.contains("permission"), "403 surfaces in modal: {body}");
+    }
+    assert!(
+        client.calls().iter().all(|call| !matches!(
+            call,
+            DokkuCommand::PluginInstall { .. } | DokkuCommand::PluginUpdate { .. }
+        )),
+        "no plugin mutation reached dokku for non-admins"
+    );
+}
+
+#[tokio::test]
+async fn admin_nav_and_palette_expose_plugins_to_admins_only() {
+    let (state, _client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let admin = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/partials/admin-nav")
+            .cookie(admin.clone())
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(body.contains(r#"href="/plugins""#), "{body}");
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/palette.json")
+            .cookie(admin)
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(body.contains(r#""href":"/plugins""#), "{body}");
+}
+
+#[tokio::test]
+async fn hx_install_without_confirm_renders_masked_confirm_card() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/install",
+            format!(
+                "csrf_token={csrf}&catalog=&url=https%3A%2F%2Fuser%3Atok3n%40example.com%2Forg%2Fmypluginrepo.git&name=&committish=&confirmed="
+            ),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    // The confirm response carries the typed URL in a hidden field: no-store.
+    let cache_control = resp
+        .headers()
+        .get("cache-control")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(cache_control, "no-store");
+    let body = get_body(resp).await;
+
+    assert!(body.contains("data-modal-confirm"), "{body}");
+    assert!(
+        body.contains("dokku plugin:install https://***@example.com/org/mypluginrepo.git"),
+        "masked argv preview: {body}"
+    );
+    // The hidden repost field carries the typed URL back to the admin who
+    // submitted it; the rendered preview must never show the credential.
+    assert!(
+        !body.contains("dokku plugin:install https://user:tok3n"),
+        "preview must mask credentials: {body}"
+    );
+    assert!(body.contains(r#"name="confirmed" value="on""#));
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginInstall { .. })),
+        "nothing installs before confirmation"
+    );
+}
+
+#[tokio::test]
+async fn hx_install_from_catalog_streams_and_refreshes_capabilities() {
+    let expected = install_call("https://github.com/dokku/dokku-mariadb.git", None, None);
+    let client = plugins_client().stub(
+        expected.clone(),
+        Ok(DokkuOutput::ok("-----> Plugin mariadb enabled\n")),
+    );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/install",
+            format!("csrf_token={csrf}&catalog=mariadb&url=&name=&committish=&confirmed=on"),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains(r#"data-run-url="/actions/runs/"#), "{body}");
+    assert!(body.contains(r#"data-refresh="/plugins/partials/list""#));
+
+    let events = sse_events(&app, &run_url(&body), &cookie).await;
+    assert!(
+        events.contains("event: line\ndata: -----> Plugin mariadb enabled"),
+        "{events}"
+    );
+    assert!(events.contains(r#""ok":true"#), "{events}");
+    assert!(client.calls().contains(&expected));
+    // The worker re-probes capabilities after a successful plugin change
+    // (spawned, so it may land just after the run's done event); the
+    // version probe is part of every capability refresh.
+    let mut refreshed = false;
+    for _ in 0..100 {
+        if client.calls().contains(&DokkuCommand::DokkuVersion) {
+            refreshed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        refreshed,
+        "capabilities refreshed after install: {:?}",
+        client.calls()
+    );
+}
+
+#[tokio::test]
+async fn hx_install_other_url_with_name_and_committish() {
+    let expected = install_call(
+        "https://user:tok3n@github.com/org/dokku-myplugin.git",
+        Some("myplug"),
+        Some("v1.2.3"),
+    );
+    // The host echoes the credentialed URL back; persisted lines must mask it.
+    let client = plugins_client().stub(
+        expected.clone(),
+        Ok(DokkuOutput::ok(
+            "-----> Cloning plugin repo https://user:tok3n@github.com/org/dokku-myplugin.git\n-----> enabled\n",
+        )),
+    );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/install",
+            format!(
+                "csrf_token={csrf}&catalog=&url=https%3A%2F%2Fuser%3Atok3n%40github.com%2Forg%2Fdokku-myplugin.git&name=myplug&committish=v1.2.3&confirmed=on"
+            ),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("data-run-url"), "{body}");
+
+    let events = sse_events(&app, &run_url(&body), &cookie).await;
+    assert!(events.contains(r#""ok":true"#), "{events}");
+    assert!(
+        !events.contains("tok3n"),
+        "credentials redacted from run lines: {events}"
+    );
+    assert!(
+        events.contains("••••••••"),
+        "the credentialed URL is replaced by the redaction mask: {events}"
+    );
+    assert!(
+        client.calls().contains(&expected),
+        "exact argv reached dokku: {:?}",
+        client.calls()
+    );
+}
+
+#[tokio::test]
+async fn hx_install_rejects_file_urls_without_calling_dokku() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/install",
+            format!(
+                "csrf_token={csrf}&catalog=&url=file%3A%2F%2F%2Ftmp%2Fplugin&name=&committish=&confirmed=on"
+            ),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("data-modal-error"), "{body}");
+    assert!(body.contains("valid plugin URL"), "{body}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginInstall { .. })),
+        "no install command for a file: URL"
+    );
+}
+
+#[tokio::test]
+async fn hx_install_rejects_unknown_catalog_names() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/install",
+            format!("csrf_token={csrf}&catalog=nope&url=&name=&committish=&confirmed=on"),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(body.contains("Unknown catalog plugin"), "{body}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginInstall { .. }))
+    );
+}
+
+#[tokio::test]
+async fn hx_install_rejects_already_installed_plugin() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    // redis is enabled in the fixture list, so a catalog install of it is
+    // refused before anything reaches dokku.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/install",
+            format!("csrf_token={csrf}&catalog=redis&url=&name=&committish=&confirmed=on"),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("data-modal-error"), "{body}");
+    assert!(body.contains("already installed"), "{body}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginInstall { .. })),
+        "no install command for an installed plugin"
+    );
+}
+
+#[tokio::test]
+async fn catalog_labels_disabled_installed_plugins() {
+    let list = format!(
+        "{PLUGIN_LIST}  mariadb            1.0.0 disabled    dokku mariadb service plugin\n"
+    );
+    let client = MockClient::new().stub(DokkuCommand::PluginList, Ok(DokkuOutput::ok(list)));
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(
+        body.contains("mariadb — installed (disabled)"),
+        "disabled installed catalog entry is labelled as such: {body}"
+    );
+    assert!(body.contains(r#"<option value="mariadb" disabled"#));
+}
+
+#[tokio::test]
+async fn hx_update_confirms_then_streams() {
+    let expected = DokkuCommand::PluginUpdate {
+        name: "redis".into(),
+        committish: Some("2.0.0".into()),
+    };
+    let client = plugins_client().stub(
+        expected.clone(),
+        Ok(DokkuOutput::ok("Plugin (redis) updated\n")),
+    );
+    let (state, client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    // Step 1: confirm card with the exact argv.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/update",
+            format!("csrf_token={csrf}&name=redis&committish=2.0.0&confirmed="),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("data-modal-confirm"), "{body}");
+    assert!(body.contains("dokku plugin:update redis 2.0.0"), "{body}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginUpdate { .. })),
+        "nothing updates before confirmation"
+    );
+
+    // Step 2: confirmed repost streams the run.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/update",
+            format!("csrf_token={csrf}&name=redis&committish=2.0.0&confirmed=on"),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("data-run-url"), "{body}");
+
+    let events = sse_events(&app, &run_url(&body), &cookie).await;
+    assert!(events.contains("Plugin (redis) updated"), "{events}");
+    assert!(events.contains(r#""ok":true"#), "{events}");
+    assert!(client.calls().contains(&expected));
+}
+
+#[tokio::test]
+async fn hx_update_rejects_core_disabled_and_unknown_plugins() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    for (name, needle) in [
+        ("apps", "core plugin"),
+        ("oldplugin", "disabled"),
+        ("nope", "not installed"),
+    ] {
+        let resp = test::call_service(
+            &app,
+            hx_form_request(
+                "/plugins/update",
+                format!("csrf_token={csrf}&name={name}&committish=&confirmed=on"),
+            )
+            .cookie(cookie.clone())
+            .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = get_body(resp).await;
+        assert!(body.contains("data-modal-error"), "{name}: {body}");
+        assert!(
+            body.contains(needle),
+            "{name} should mention '{needle}': {body}"
+        );
+    }
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginUpdate { .. })),
+        "no update command for ineligible plugins"
+    );
+}
+
+#[tokio::test]
+async fn install_non_htmx_without_confirm_renders_full_confirm_page() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/plugins/install",
+            format!("csrf_token={csrf}&catalog=mariadb&url=&name=&committish=&confirmed="),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cache_control = resp
+        .headers()
+        .get("cache-control")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(cache_control, "no-store", "confirm page is never cached");
+    let body = get_body(resp).await;
+    assert!(
+        body.contains("<!doctype html>"),
+        "full page without htmx: {body}"
+    );
+    assert!(body.contains("data-modal-confirm"), "{body}");
+    assert!(
+        body.contains("dokku plugin:install https://github.com/dokku/dokku-mariadb.git"),
+        "{body}"
+    );
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginInstall { .. })),
+        "nothing installs before confirmation"
+    );
+}
+
+#[tokio::test]
+async fn install_non_htmx_invalid_url_flashes_error() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/plugins/install",
+            format!(
+                "csrf_token={csrf}&catalog=&url=file%3A%2F%2F%2Ftmp%2Fplugin&name=&committish=&confirmed=on"
+            ),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+    assert_eq!(common::location(&resp), "/plugins");
+    let cookie = common::response_cookie(&resp).unwrap_or(cookie);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(body.contains("valid plugin URL"), "{body}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginInstall { .. }))
+    );
+}
+
+#[tokio::test]
+async fn update_non_htmx_queues_and_flashes() {
+    let expected = DokkuCommand::PluginUpdate {
+        name: "redis".into(),
+        committish: None,
+    };
+    let client = plugins_client().stub(expected, Ok(DokkuOutput::ok("")));
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/plugins/update",
+            format!("csrf_token={csrf}&name=redis&committish=&confirmed=on"),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+    assert_eq!(common::location(&resp), "/plugins");
+    let cookie = common::response_cookie(&resp).unwrap_or(cookie);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(body.contains("Queued: update plugin"), "{body}");
+}
+
+#[tokio::test]
+async fn install_non_htmx_queues_and_flashes() {
+    let expected = install_call("https://github.com/dokku/dokku-mariadb.git", None, None);
+    let client = plugins_client().stub(expected, Ok(DokkuOutput::ok("")));
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/plugins/install",
+            format!("csrf_token={csrf}&catalog=mariadb&url=&name=&committish=&confirmed=on"),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+    assert_eq!(common::location(&resp), "/plugins");
+    let cookie = common::response_cookie(&resp).unwrap_or(cookie);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(body.contains("Queued: install plugin"), "{body}");
+}

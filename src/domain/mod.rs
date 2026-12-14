@@ -17,6 +17,7 @@ pub mod mount_spec;
 pub mod parse;
 pub mod password;
 pub mod password_reset;
+pub mod plugin;
 pub mod port;
 pub mod redact;
 pub mod resource;
@@ -42,7 +43,7 @@ pub use build::{
 };
 pub use capabilities::{
     Capabilities, CapabilityFamily, CapabilityFamilyError, DokkuVersion, Requirement, Support,
-    parse_dokku_version, parse_help_supports_tail, parse_plugin_names,
+    parse_dokku_version, parse_help_supports_tail, parse_plugin_list, parse_plugin_names,
 };
 pub use cron::is_valid_cron_id;
 pub use domain_name::{DomainName, DomainNameError, parse_domain_list};
@@ -65,6 +66,10 @@ pub use mount_spec::{MountSpec, MountSpecError};
 pub use parse::{LOG_LINES_DEFAULT, LOG_LINES_MAX, LOG_LINES_MIN, ParseError, clamp_log_lines};
 pub use password::{Password, PasswordError};
 pub use password_reset::{RESET_TTL_SECS, hash_token, is_plausible_token, reset_url};
+pub use plugin::{
+    PLUGIN_CATALOG, PluginCatalogEntry, PluginInfo, catalog_entry, derived_plugin_name,
+    is_valid_plugin_name, is_valid_plugin_url,
+};
 pub use port::{MAX_PORT_MAPPINGS, PortMapError, parse_port_mappings, validate_port_mapping};
 pub use redact::{MASK, redact_line};
 pub use resource::{is_valid_process_type, is_valid_resource_value};

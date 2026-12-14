@@ -26,10 +26,16 @@ pub struct RusshClient {
     user: String,
     key_path: PathBuf,
     known_hosts_path: Option<PathBuf>,
+    /// Second SSH identity for commands dokku only runs as root
+    /// (`DokkuCommand::requires_root`). `None` unless `DOKKU_ROOT_SSH_USER`
+    /// is configured (and distinct from the main user).
+    root_user: Option<String>,
+    root_key_path: PathBuf,
     timeout: Duration,
     /// Hard cap for viewer-driven live-log tails; `None` disables it.
     log_stream_max: Option<Duration>,
     session: tokio::sync::Mutex<Option<Session>>,
+    root_session: tokio::sync::Mutex<Option<Session>>,
 }
 
 impl RusshClient {
@@ -46,27 +52,64 @@ impl RusshClient {
             user: settings.dokku_ssh_user.clone(),
             key_path: settings.dokku_ssh_key_path.clone(),
             known_hosts_path: settings.dokku_ssh_known_hosts_path.clone(),
+            root_user: settings
+                .dokku_root_ssh_user
+                .clone()
+                .filter(|root| root != &settings.dokku_ssh_user),
+            root_key_path: settings
+                .dokku_root_ssh_key_path
+                .clone()
+                .unwrap_or_else(|| settings.dokku_ssh_key_path.clone()),
             timeout: Duration::from_secs(settings.command_timeout_secs),
             log_stream_max: (settings.log_stream_max_secs > 0)
                 .then(|| Duration::from_secs(settings.log_stream_max_secs)),
             session: tokio::sync::Mutex::new(None),
+            root_session: tokio::sync::Mutex::new(None),
         }
     }
 
-    async fn session_handle(&self) -> Result<Session, DokkuError> {
-        let mut guard = self.session.lock().await;
+    /// Whether `command` goes over the root session: dokku refuses
+    /// root-gated commands on the main (`dokku` user) connection, so they
+    /// need the dedicated identity when one is configured.
+    fn use_root_session(&self, command: &DokkuCommand) -> bool {
+        command.requires_root() && self.root_user.is_some()
+    }
+
+    fn session_slot(&self, root: bool) -> &tokio::sync::Mutex<Option<Session>> {
+        if root {
+            &self.root_session
+        } else {
+            &self.session
+        }
+    }
+
+    async fn session_handle(&self, root: bool) -> Result<Session, DokkuError> {
+        let slot = self.session_slot(root);
+        let mut guard = slot.lock().await;
         if let Some(session) = guard.as_ref() {
             if !session.is_closed() {
                 return Ok(session.clone());
             }
             Self::close_session(guard.take().expect("checked above")).await;
         }
-        let session = Arc::new(self.connect().await?);
+        let (user, key_path): (&str, &Path) = if root {
+            (
+                self.root_user.as_deref().expect("root routing checked"),
+                &self.root_key_path,
+            )
+        } else {
+            (&self.user, &self.key_path)
+        };
+        let session = Arc::new(self.connect(user, key_path).await?);
         *guard = Some(session.clone());
         Ok(session)
     }
 
-    async fn connect(&self) -> Result<client::Handle<HostKeyHandler>, DokkuError> {
+    async fn connect(
+        &self,
+        user: &str,
+        key_path: &Path,
+    ) -> Result<client::Handle<HostKeyHandler>, DokkuError> {
         let handler = HostKeyHandler {
             host: self.host.clone(),
             port: self.port,
@@ -80,9 +123,9 @@ impl RusshClient {
         .await
         .map_err(|err| DokkuError::Connect(err.to_string()))?;
 
-        let key = Self::load_key(&self.key_path)?;
+        let key = Self::load_key(key_path)?;
         let auth = session
-            .authenticate_publickey(self.user.clone(), key)
+            .authenticate_publickey(user.to_owned(), key)
             .await
             .map_err(|err| DokkuError::Connect(err.to_string()))?;
         if !auth.success() {
@@ -91,9 +134,9 @@ impl RusshClient {
         Ok(session)
     }
 
-    async fn invalidate_if_current(&self, session: &Session) {
+    async fn invalidate_if_current(&self, root: bool, session: &Session) {
         let taken = {
-            let mut guard = self.session.lock().await;
+            let mut guard = self.session_slot(root).lock().await;
             match guard.as_ref() {
                 Some(current) if Arc::ptr_eq(current, session) => guard.take(),
                 _ => None,
@@ -110,13 +153,14 @@ impl RusshClient {
         sink: Option<tokio::sync::mpsc::Sender<String>>,
         stdin: Option<&str>,
         max_stream: Option<Duration>,
+        use_root: bool,
     ) -> Result<DokkuOutput, DokkuError> {
-        let session = self.session_handle().await?;
+        let session = self.session_handle(use_root).await?;
         let channel = match session.channel_open_session().await {
             Ok(channel) => channel,
             Err(_) => {
-                self.invalidate_if_current(&session).await;
-                let session = self.session_handle().await?;
+                self.invalidate_if_current(use_root, &session).await;
+                let session = self.session_handle(use_root).await?;
                 session
                     .channel_open_session()
                     .await
@@ -131,7 +175,7 @@ impl RusshClient {
                 // specific to the channel; everything else suggests the
                 // session went stale.
                 if !matches!(err, DokkuError::StreamClosed | DokkuError::StreamExpired) {
-                    self.invalidate_if_current(&session).await;
+                    self.invalidate_if_current(use_root, &session).await;
                 }
                 return Err(err);
             }
@@ -260,8 +304,8 @@ impl RusshClient {
         .await;
     }
 
-    async fn invalidate_session(&self) {
-        if let Some(session) = self.session.lock().await.take() {
+    async fn invalidate_session(&self, root: bool) {
+        if let Some(session) = self.session_slot(root).lock().await.take() {
             Self::close_session(session).await;
         }
     }
@@ -283,19 +327,20 @@ impl RusshClient {
         sink: Option<tokio::sync::mpsc::Sender<String>>,
         stdin: Option<&str>,
     ) -> Result<DokkuOutput, DokkuError> {
-        let remote_command = shell_command(&command.argv());
+        let use_root = self.use_root_session(command);
+        let remote_command = remote_command(&command.argv(), use_root);
         let timeout = self.command_timeout(command);
         let max_stream = if command.is_live_log_tail() {
             self.log_stream_max
         } else {
             None
         };
-        let fut = self.run_command(&remote_command, sink, stdin, max_stream);
+        let fut = self.run_command(&remote_command, sink, stdin, max_stream, use_root);
         match timeout {
             Some(secs) => match tokio::time::timeout(secs, fut).await {
                 Ok(result) => result,
                 Err(_) => {
-                    self.invalidate_session().await;
+                    self.invalidate_session(use_root).await;
                     Err(DokkuError::Timeout {
                         secs: secs.as_secs(),
                     })
@@ -335,6 +380,21 @@ fn shell_command(argv: &[String]) -> String {
         .map(|arg| quote_arg(arg))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The string sent over SSH for `argv`. The main connection logs in as the
+/// `dokku` user, whose authorized keys are sshcommand-forced to the dokku
+/// binary, so the bare subcommand (`plugin:install …`) is the invocation.
+/// The root session is a plain login shell with no forced command, so it
+/// needs the explicit binary: `dokku plugin:install …` — which is also the
+/// form in which dokku's root gate passes.
+fn remote_command(argv: &[String], via_root_session: bool) -> String {
+    let command = shell_command(argv);
+    if via_root_session {
+        format!("dokku {command}")
+    } else {
+        command
+    }
 }
 
 fn quote_arg(arg: &str) -> String {
@@ -455,5 +515,59 @@ mod tests {
         assert_eq!(quote_arg("two words"), "'two words'");
         assert_eq!(quote_arg("it's"), r#"'it'\''s'"#);
         assert_eq!(quote_arg("$HOME"), "'$HOME'");
+    }
+
+    #[test]
+    fn remote_command_prefixes_dokku_only_for_the_root_session() {
+        let argv = vec![
+            "plugin:install".to_owned(),
+            "https://github.com/dokku/dokku-redis.git".to_owned(),
+        ];
+        assert_eq!(
+            remote_command(&argv, false),
+            "plugin:install https://github.com/dokku/dokku-redis.git"
+        );
+        assert_eq!(
+            remote_command(&argv, true),
+            "dokku plugin:install https://github.com/dokku/dokku-redis.git"
+        );
+    }
+
+    fn client_with(vars: &[(&str, &str)]) -> RusshClient {
+        let map: std::collections::HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let settings = Settings::from_map(&map).expect("settings");
+        RusshClient::new(&settings)
+    }
+
+    #[test]
+    fn root_session_is_opt_in_and_only_for_root_gated_commands() {
+        let install = DokkuCommand::PluginInstall {
+            url: "https://github.com/dokku/dokku-redis.git".into(),
+            name: None,
+            committish: None,
+        };
+        // Default: no root identity configured, everything uses the main
+        // connection (dokku will refuse root-gated commands itself).
+        let plain = client_with(&[]);
+        assert!(!plain.use_root_session(&install));
+        assert!(!plain.use_root_session(&DokkuCommand::PluginList));
+
+        let rooted = client_with(&[("DOKKU_ROOT_SSH_USER", "root")]);
+        assert!(rooted.use_root_session(&install));
+        assert!(rooted.use_root_session(&DokkuCommand::PluginUpdate {
+            name: "redis".into(),
+            committish: None,
+        }));
+        assert!(rooted.use_root_session(&DokkuCommand::SshKeysAdd { name: "ci".into() }));
+        assert!(!rooted.use_root_session(&DokkuCommand::PluginList));
+        assert!(!rooted.use_root_session(&DokkuCommand::AppsList));
+
+        // A root identity identical to the main user collapses to the main
+        // session (no sshcommand forced-command double prefix).
+        let same = client_with(&[("DOKKU_SSH_USER", "root"), ("DOKKU_ROOT_SSH_USER", "root")]);
+        assert!(!same.use_root_session(&install));
     }
 }

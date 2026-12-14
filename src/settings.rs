@@ -13,6 +13,18 @@ pub struct Settings {
     pub dokku_ssh_user: String,
     pub dokku_ssh_key_path: PathBuf,
     pub dokku_ssh_known_hosts_path: Option<PathBuf>,
+    /// Optional second SSH identity for commands dokku only runs as root
+    /// (`plugin:install`/`plugin:update`, `ssh-keys:add`/`remove`).
+    /// `DOKKU_ROOT_SSH_USER` unset (the default) routes those commands over
+    /// the main `dokku` connection, where dokku itself refuses them; set it
+    /// (typically `root`) plus a key authorized in that user's
+    /// `authorized_keys` to make them work. The root key must be a plain
+    /// `authorized_keys` entry, not an sshcommand-forced one — the root
+    /// session sends an explicit `dokku ` prefix, which a forced command
+    /// would double. `DOKKU_ROOT_SSH_KEY_PATH` defaults to the main key
+    /// when unset.
+    pub dokku_root_ssh_user: Option<String>,
+    pub dokku_root_ssh_key_path: Option<PathBuf>,
     pub command_timeout_secs: u64,
     pub secret_key: String,
     pub session_ttl_secs: u64,
@@ -94,6 +106,15 @@ impl Settings {
                 .unwrap_or_else(|| "dev-data/ssh/id_ed25519".to_owned()),
         );
         let dokku_ssh_known_hosts_path = vars.get("DOKKU_SSH_HOST_KEYS_PATH").map(PathBuf::from);
+        let dokku_root_ssh_user = vars
+            .get("DOKKU_ROOT_SSH_USER")
+            .map(|raw| raw.trim().to_owned())
+            .filter(|raw| !raw.is_empty());
+        let dokku_root_ssh_key_path = vars
+            .get("DOKKU_ROOT_SSH_KEY_PATH")
+            .map(|raw| raw.trim().to_owned())
+            .filter(|raw| !raw.is_empty())
+            .map(PathBuf::from);
         let command_timeout_secs = match vars.get("COMMAND_TIMEOUT_SECS") {
             Some(raw) => raw
                 .parse::<u64>()
@@ -214,6 +235,8 @@ impl Settings {
             dokku_ssh_user,
             dokku_ssh_key_path,
             dokku_ssh_known_hosts_path,
+            dokku_root_ssh_user,
+            dokku_root_ssh_key_path,
             command_timeout_secs,
             secret_key,
             session_ttl_secs,
@@ -308,6 +331,8 @@ mod tests {
             PathBuf::from("dev-data/ssh/id_ed25519")
         );
         assert_eq!(settings.dokku_ssh_known_hosts_path, None);
+        assert_eq!(settings.dokku_root_ssh_user, None);
+        assert_eq!(settings.dokku_root_ssh_key_path, None);
         assert_eq!(settings.command_timeout_secs, 30);
         assert_eq!(
             settings.secret_key,
@@ -334,6 +359,17 @@ mod tests {
     }
 
     #[test]
+    fn blank_root_ssh_settings_disable_the_root_session() {
+        let settings = Settings::from_map(&map(&[
+            ("DOKKU_ROOT_SSH_USER", "  "),
+            ("DOKKU_ROOT_SSH_KEY_PATH", ""),
+        ]))
+        .expect("settings");
+        assert_eq!(settings.dokku_root_ssh_user, None);
+        assert_eq!(settings.dokku_root_ssh_key_path, None);
+    }
+
+    #[test]
     fn reads_port_and_database_url() {
         let settings = Settings::from_map(&map(&[
             ("PORT", "9000"),
@@ -352,6 +388,8 @@ mod tests {
             ("DOKKU_SSH_USER", "dokku-admin"),
             ("DOKKU_SSH_KEY_PATH", "/run/secrets/dokku_key"),
             ("DOKKU_SSH_HOST_KEYS_PATH", "/app/data/ssh/known_hosts"),
+            ("DOKKU_ROOT_SSH_USER", "root"),
+            ("DOKKU_ROOT_SSH_KEY_PATH", "/run/secrets/root_key"),
             ("COMMAND_TIMEOUT_SECS", "60"),
             ("SECRET_KEY", "a-very-long-prod-secret-key-0123456789"),
             ("SESSION_TTL_SECS", "86400"),
@@ -383,6 +421,11 @@ mod tests {
         assert_eq!(
             settings.dokku_ssh_known_hosts_path,
             Some(PathBuf::from("/app/data/ssh/known_hosts"))
+        );
+        assert_eq!(settings.dokku_root_ssh_user.as_deref(), Some("root"));
+        assert_eq!(
+            settings.dokku_root_ssh_key_path,
+            Some(PathBuf::from("/run/secrets/root_key"))
         );
         assert_eq!(settings.command_timeout_secs, 60);
         assert_eq!(

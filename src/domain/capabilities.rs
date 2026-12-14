@@ -167,6 +167,33 @@ pub fn parse_plugin_versions(output: &str) -> std::collections::BTreeMap<String,
         .collect()
 }
 
+/// `dokku plugin:list` -> *every* plugin row (enabled and disabled) with its
+/// version and description, for the Plugins page. Rows are
+/// `name version enabled|disabled description…`; malformed lines are skipped.
+/// Unlike [`parse_plugin_names`]/[`parse_plugin_versions`] this keeps disabled
+/// plugins and the free-text description (which is how core plugins are
+/// recognised: `dokku core … plugin`).
+pub fn parse_plugin_list(output: &str) -> Vec<crate::domain::PluginInfo> {
+    output
+        .lines()
+        .map(|line| line.trim().to_owned())
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            // Three fields minimum (name/version/state): a plugin with an
+            // empty description still appears, matching parse_plugin_names.
+            if fields.len() < 3 || (fields[2] != "enabled" && fields[2] != "disabled") {
+                return None;
+            }
+            Some(crate::domain::PluginInfo {
+                name: fields[0].to_owned(),
+                version: fields[1].to_owned(),
+                enabled: fields[2] == "enabled",
+                description: fields[3..].join(" "),
+            })
+        })
+        .collect()
+}
+
 /// What a command or family needs from the host, declared once next to the
 /// argv definition in [`DokkuCommand::requirement`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,6 +442,33 @@ mod tests {
     fn plugin_names_empty_and_header_only() {
         assert_eq!(parse_plugin_names(""), Vec::<String>::new());
         assert_eq!(parse_plugin_names("=====> Plugins"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn plugin_list_keeps_disabled_rows_and_descriptions() {
+        let output = "  apps 0.38.4 enabled dokku core apps plugin\n  redis 1.42.1 disabled dokku redis service plugin\n  letsencrypt 0.20.4 enabled Automated installation of let's encrypt TLS certificates\n  malformed line\n";
+        let rows = parse_plugin_list(output);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].name, "apps");
+        assert!(rows[0].enabled);
+        assert!(rows[0].is_core());
+        assert_eq!(rows[1].name, "redis");
+        assert!(!rows[1].enabled);
+        assert_eq!(rows[1].description, "dokku redis service plugin");
+        assert!(!rows[1].can_update(), "disabled plugins cannot update");
+        assert_eq!(rows[2].name, "letsencrypt");
+        assert!(rows[2].can_update());
+
+        // A row with an empty description is kept (3 fields), matching
+        // parse_plugin_names.
+        let bare = parse_plugin_list("  bare 1.0.0 enabled\n");
+        assert_eq!(bare.len(), 1);
+        assert_eq!(bare[0].name, "bare");
+        assert_eq!(bare[0].description, "");
+        assert_eq!(
+            parse_plugin_list(""),
+            Vec::<crate::domain::PluginInfo>::new()
+        );
     }
 
     #[test]

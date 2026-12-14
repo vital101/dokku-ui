@@ -84,6 +84,7 @@ pub enum TargetKind {
     App,
     Service,
     Volume,
+    Plugin,
     System,
 }
 
@@ -93,6 +94,7 @@ impl TargetKind {
             Self::App => "app",
             Self::Service => "service",
             Self::Volume => "volume",
+            Self::Plugin => "plugin",
             Self::System => "system",
         }
     }
@@ -102,6 +104,7 @@ impl TargetKind {
             "app" => Some(Self::App),
             "service" => Some(Self::Service),
             "volume" => Some(Self::Volume),
+            "plugin" => Some(Self::Plugin),
             "system" => Some(Self::System),
             _ => None,
         }
@@ -1129,6 +1132,7 @@ mod tests {
             TargetKind::App,
             TargetKind::Service,
             TargetKind::Volume,
+            TargetKind::Plugin,
             TargetKind::System,
         ] {
             assert_eq!(TargetKind::try_from(kind.as_str()), Some(kind));

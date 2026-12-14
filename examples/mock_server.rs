@@ -112,6 +112,14 @@ impl DokkuClient for FixtureClient {
             DokkuCommand::AppsList => ok(APPS_LIST),
             DokkuCommand::DokkuVersion => ok(DOKKU_VERSION),
             DokkuCommand::PluginList => ok(PLUGIN_LIST),
+            DokkuCommand::PluginInstall { url, name, .. } => ok(format!(
+                "-----> Plugin {} enabled\n",
+                name.as_deref()
+                    .map(str::to_owned)
+                    .or_else(|| dokku_ui::domain::plugin::derived_plugin_name(url))
+                    .unwrap_or_else(|| "custom".to_owned())
+            )),
+            DokkuCommand::PluginUpdate { name, .. } => ok(format!("Plugin ({name}) updated\n")),
             DokkuCommand::Help { family } => match family {
                 CapabilityFamily::Logs => ok(LOGS_HELP),
                 CapabilityFamily::NginxAccessLogs | CapabilityFamily::NginxErrorLogs => {

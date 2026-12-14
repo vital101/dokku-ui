@@ -81,7 +81,9 @@ pub fn authorize(role: Role, permission: Permission) -> bool {
 /// `users/` is admin-only for reads too (identity data); every GET is a view;
 /// a small self-service set (logout, own password, re-auth, toast acks) is
 /// open to any authenticated role; everything else that mutates needs
-/// `ManageApps`.
+/// `ManageApps`. `plugins/` joins the admin-only set for reads too:
+/// installing a plugin runs a git repo's install trigger as root on the
+/// host, which is stronger than any app mutation.
 pub fn permission_for(method: &str, path: &str) -> Permission {
     if path == "/users"
         || path.starts_with("/users/")
@@ -89,6 +91,8 @@ pub fn permission_for(method: &str, path: &str) -> Permission {
         || path.starts_with("/settings/")
         || path == "/keys"
         || path.starts_with("/keys/")
+        || path == "/plugins"
+        || path.starts_with("/plugins/")
     {
         return Permission::ManageUsers;
     }
@@ -195,6 +199,29 @@ mod tests {
         // `/username` is not under the users namespace.
         assert_eq!(permission_for("GET", "/username"), Permission::View);
         assert_eq!(permission_for("POST", "/username"), Permission::ManageApps);
+    }
+
+    #[test]
+    fn plugins_paths_are_admin_only_for_every_method() {
+        assert_eq!(permission_for("GET", "/plugins"), Permission::ManageUsers);
+        assert_eq!(
+            permission_for("GET", "/plugins/partials/list"),
+            Permission::ManageUsers
+        );
+        assert_eq!(
+            permission_for("POST", "/plugins/install"),
+            Permission::ManageUsers
+        );
+        assert_eq!(
+            permission_for("POST", "/plugins/update"),
+            Permission::ManageUsers
+        );
+        // `/pluginsfoo` is not under the plugins namespace.
+        assert_eq!(permission_for("GET", "/pluginsfoo"), Permission::View);
+        assert_eq!(
+            permission_for("POST", "/pluginsfoo"),
+            Permission::ManageApps
+        );
     }
 
     #[test]

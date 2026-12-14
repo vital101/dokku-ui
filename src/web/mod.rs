@@ -16,6 +16,7 @@ mod logs;
 mod pages;
 mod palette;
 mod password_reset;
+mod plugins;
 mod ports;
 mod reauth;
 mod render;
@@ -561,6 +562,13 @@ pub fn build_app(
         )
         .route("/volumes/mount", web::post().to(volumes::mount))
         .route("/volumes/unmount", web::post().to(volumes::unmount))
+        .route("/plugins", web::get().to(plugins::index))
+        .route(
+            "/plugins/partials/list",
+            web::get().to(plugins::list_partial),
+        )
+        .route("/plugins/install", web::post().to(plugins::install))
+        .route("/plugins/update", web::post().to(plugins::update))
         .default_service(web::to(not_found))
 }
 

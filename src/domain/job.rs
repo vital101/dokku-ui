@@ -280,6 +280,19 @@ pub enum JobSpec {
         entry: String,
         container: String,
     },
+    PluginInstall {
+        url: String,
+        /// `--name` override; `None` lets dokku derive the name from the URL.
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        committish: Option<String>,
+    },
+    PluginUpdate {
+        name: String,
+        #[serde(default)]
+        committish: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -305,9 +318,15 @@ impl JobSpec {
 
     /// True when a retry after a partial execution cannot succeed: destructive
     /// operations, and plan heads like app creation whose re-run hits
-    /// "name already in use" after a mid-plan failure.
+    /// "name already in use" after a mid-plan failure. Plugin installs are
+    /// in the same class: a re-run would clone into the now-existing plugin
+    /// directory and fail.
     pub fn is_non_idempotent(&self) -> bool {
-        self.is_destructive() || matches!(self, JobSpec::AppCreate { .. })
+        self.is_destructive()
+            || matches!(
+                self,
+                JobSpec::AppCreate { .. } | JobSpec::PluginInstall { .. }
+            )
     }
 
     /// For the deploy-from specs, the `(kind, app, value)` triple recorded in
@@ -962,7 +981,59 @@ impl JobSpec {
                     container: container.clone(),
                 }])
             }
+            JobSpec::PluginInstall {
+                url,
+                name,
+                committish,
+            } => {
+                if !crate::domain::plugin::is_valid_plugin_url(url) {
+                    return Err(JobSpecError::Invalid(format!("invalid plugin url `{url}`")));
+                }
+                let name = match name {
+                    None => None,
+                    Some(name) if name.trim().is_empty() => None,
+                    Some(name) => {
+                        if !crate::domain::plugin::is_valid_plugin_name(name) {
+                            return Err(JobSpecError::Invalid(format!(
+                                "invalid plugin name `{name}`"
+                            )));
+                        }
+                        Some(name.trim().to_owned())
+                    }
+                };
+                let committish = parse_plugin_committish(committish)?;
+                Ok(vec![DokkuCommand::PluginInstall {
+                    url: url.trim().to_owned(),
+                    name,
+                    committish,
+                }])
+            }
+            JobSpec::PluginUpdate { name, committish } => {
+                if !crate::domain::plugin::is_valid_plugin_name(name) {
+                    return Err(JobSpecError::Invalid(format!(
+                        "invalid plugin name `{name}`"
+                    )));
+                }
+                let committish = parse_plugin_committish(committish)?;
+                Ok(vec![DokkuCommand::PluginUpdate {
+                    name: name.trim().to_owned(),
+                    committish,
+                }])
+            }
         }
+    }
+}
+
+/// A plugin committish is a branch/tag/commit pin with the same conservative
+/// charset as a git ref (which also keeps it SSH-wrapper safe).
+fn parse_plugin_committish(raw: &Option<String>) -> Result<Option<String>, JobSpecError> {
+    match raw {
+        None => Ok(None),
+        Some(value) if value.trim().is_empty() => Ok(None),
+        Some(value) if is_valid_git_ref(value) => Ok(Some(value.trim().to_owned())),
+        Some(value) => Err(JobSpecError::Invalid(format!(
+            "invalid plugin committish `{value}`"
+        ))),
     }
 }
 
@@ -1409,6 +1480,93 @@ mod tests {
                 app: "alpha".into(),
             }
             .is_non_idempotent()
+        );
+    }
+
+    #[test]
+    fn plugin_install_rehydrates_and_revalidates() {
+        assert_eq!(
+            JobSpec::PluginInstall {
+                url: "https://github.com/dokku/dokku-redis.git".into(),
+                name: Some("redis".into()),
+                committish: Some("1.42.1".into()),
+            }
+            .to_commands()
+            .expect("commands"),
+            vec![DokkuCommand::PluginInstall {
+                url: "https://github.com/dokku/dokku-redis.git".into(),
+                name: Some("redis".into()),
+                committish: Some("1.42.1".into()),
+            }]
+        );
+        for bad in [
+            JobSpec::PluginInstall {
+                url: "file:///tmp/plugin".into(),
+                name: None,
+                committish: None,
+            },
+            JobSpec::PluginInstall {
+                url: "https://example.com/it's.git".into(),
+                name: None,
+                committish: None,
+            },
+            JobSpec::PluginInstall {
+                url: "https://github.com/org/repo.git".into(),
+                name: Some("bad name".into()),
+                committish: None,
+            },
+            JobSpec::PluginInstall {
+                url: "https://github.com/org/repo.git".into(),
+                name: None,
+                committish: Some("bad ref!".into()),
+            },
+        ] {
+            assert!(
+                bad.to_commands().is_err(),
+                "tampered install rejected: {bad:?}"
+            );
+        }
+        assert!(
+            JobSpec::PluginInstall {
+                url: "https://github.com/org/repo.git".into(),
+                name: None,
+                committish: None,
+            }
+            .is_non_idempotent(),
+            "installs must not be retried"
+        );
+    }
+
+    #[test]
+    fn plugin_update_rehydrates_and_revalidates() {
+        assert_eq!(
+            JobSpec::PluginUpdate {
+                name: "redis".into(),
+                committish: None,
+            }
+            .to_commands()
+            .expect("commands"),
+            vec![DokkuCommand::PluginUpdate {
+                name: "redis".into(),
+                committish: None,
+            }]
+        );
+        assert!(
+            JobSpec::PluginUpdate {
+                name: "-redis".into(),
+                committish: None,
+            }
+            .to_commands()
+            .is_err(),
+            "option-like names are rejected"
+        );
+        assert!(
+            !JobSpec::PluginUpdate {
+                name: "redis".into(),
+                committish: None,
+            }
+            .is_non_idempotent(),
+            "updates may be retried"
         );
     }
 
