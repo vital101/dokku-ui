@@ -104,7 +104,7 @@ jobs:
           cargo llvm-cov --fail-under-lines 90
           --ignore-filename-regex 'src/main\.rs|src/dokku/russh_client\.rs'
           --lcov --output-path coverage.lcov
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: coverage-lcov
