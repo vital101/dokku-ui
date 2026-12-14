@@ -1,20 +1,14 @@
 name: Audit
 
+# NOTE: no `paths:` filters — the cargo-deny check is a required status
+# context on main (branch protection), and a path-filtered job that never
+# runs leaves PRs permanently blocked waiting for a context that never
+# reports. It costs ~30s; run it always.
 on:
   pull_request:
     branches: [main]
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - deny.toml
-      - .github/workflows/audit.yml
   push:
     branches: [main]
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - deny.toml
-      - .github/workflows/audit.yml
   schedule:
     # Weekly, Mondays 06:00 UTC.
     - cron: "0 6 * * 1"
