@@ -6,6 +6,7 @@ pub mod dokku;
 pub mod domain;
 pub mod error;
 pub mod images;
+pub mod plugin_versions;
 pub mod settings;
 pub mod storage;
 pub mod web;
@@ -47,6 +48,13 @@ pub async fn run(settings: settings::Settings) -> io::Result<()> {
         storage::image_tags::SqliteImageTagCache::new(pool.clone()),
         settings.image_tags_ttl_secs,
     ));
+    let plugin_source: Arc<dyn plugin_versions::PluginVersionSource> =
+        Arc::new(plugin_versions::GithubPluginVersionSource::new().map_err(io::Error::other)?);
+    let plugin_versions = Arc::new(plugin_versions::PluginVersionStore::new(
+        plugin_source,
+        storage::plugin_versions::SqlitePluginVersionCache::new(pool.clone()),
+        settings.plugin_versions_ttl_secs,
+    ));
     let state = web::AppState {
         action_runs: Arc::new(storage::runs::SqliteRunsRepo::with_policy(
             pool.clone(),
@@ -67,6 +75,10 @@ pub async fn run(settings: settings::Settings) -> io::Result<()> {
             pool.clone(),
         )),
         image_tags,
+        plugin_versions,
+        plugin_sources: Arc::new(storage::plugin_versions::SqlitePluginSources::new(
+            pool.clone(),
+        )),
         service_image_config: Arc::new(
             storage::service_image_config::SqliteServiceImageConfig::new(pool),
         ),

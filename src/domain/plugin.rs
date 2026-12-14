@@ -193,6 +193,229 @@ pub fn derived_plugin_name(url: &str) -> Option<String> {
     is_valid_plugin_name(last).then(|| last.to_owned())
 }
 
+/// A GitHub `owner/repo` pair identifying a plugin's upstream repository.
+/// Segments are validated so a repo can be interpolated into an
+/// `api.github.com` path without escaping concerns, and credentials from a
+/// source URL never survive into a `PluginRepo` (only host/path are parsed).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PluginRepo {
+    pub owner: String,
+    pub repo: String,
+}
+
+impl PluginRepo {
+    pub fn new(owner: &str, repo: &str) -> Option<Self> {
+        (is_valid_repo_segment(owner) && is_valid_repo_segment(repo)).then(|| Self {
+            owner: owner.to_owned(),
+            repo: repo.to_owned(),
+        })
+    }
+
+    /// The `dokku/dokku` repository every core plugin ships from.
+    pub fn dokku_core() -> Self {
+        Self {
+            owner: "dokku".to_owned(),
+            repo: "dokku".to_owned(),
+        }
+    }
+
+    /// Lowercase `owner/repo` cache/storage key (GitHub names are
+    /// case-insensitive).
+    pub fn key(&self) -> String {
+        format!(
+            "{}/{}",
+            self.owner.to_ascii_lowercase(),
+            self.repo.to_ascii_lowercase()
+        )
+    }
+
+    /// Parses a [`PluginRepo::key`] back into a repo. Only ever fed rows
+    /// written by the plugin-source store.
+    pub fn from_key(key: &str) -> Option<Self> {
+        let (owner, repo) = key.split_once('/')?;
+        Self::new(owner, repo)
+    }
+}
+
+fn is_valid_repo_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment.len() <= 100
+        && segment != "."
+        && segment != ".."
+        && segment
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Extracts the GitHub repo from a plugin source URL (`https://`, `ssh://`,
+/// `git://`, `git+ssh://`, or scp-style `git@host:path`). Userinfo (which may
+/// carry credentials) and ports are discarded; non-GitHub hosts and tarball
+/// URLs return `None` — latest-version lookups are GitHub-only.
+pub fn github_repo_from_url(url: &str) -> Option<PluginRepo> {
+    let url = url.trim();
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '\'' | '"' | '`'))
+    {
+        return None;
+    }
+    let (host, path) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            if !matches!(scheme, "https" | "http" | "ssh" | "git" | "git+ssh") {
+                return None;
+            }
+            let (authority, path) = rest.split_once('/')?;
+            let authority = authority.rsplit('@').next()?;
+            let host = authority.split(':').next()?;
+            (host, path)
+        }
+        None => {
+            let (authority, path) = url.split_once(':')?;
+            if !authority.contains('@') {
+                return None;
+            }
+            let host = authority.rsplit('@').next()?;
+            (host, path)
+        }
+    };
+    if !host.eq_ignore_ascii_case("github.com") {
+        return None;
+    }
+    let mut segments = path.split('/').filter(|segment| !segment.is_empty());
+    let owner = segments.next()?;
+    let repo = segments.next()?;
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    // A tarball file path (`/org/dokku-foo.tar.gz`) names a file, not a repo:
+    // reject it so no bogus `owner/name.tar.gz` source is ever recorded.
+    // Release-download URLs (`/owner/repo/releases/download/...`) carry the
+    // repo as the second segment and are unaffected.
+    if repo.ends_with(".tar.gz") || repo.ends_with(".tgz") {
+        return None;
+    }
+    PluginRepo::new(owner, repo)
+}
+
+/// The name a `plugin:install` of `url` registers: the explicit `--name`
+/// override when valid, else the name dokku derives from the URL.
+pub fn effective_plugin_name(url: &str, name_override: Option<&str>) -> Option<String> {
+    name_override
+        .filter(|name| is_valid_plugin_name(name))
+        .map(|name| name.to_owned())
+        .or_else(|| derived_plugin_name(url))
+}
+
+/// Resolves the upstream repository whose latest release identifies a
+/// plugin's newest version, in precedence order: core plugins share
+/// `dokku/dokku`; then the source recorded when the plugin was installed
+/// through this UI; then the curated catalog URL; finally the dokku-org
+/// naming convention (`dokku/dokku-<name>`), which covers pre-existing
+/// community plugins such as `redirect`. The convention is a heuristic — a
+/// same-named plugin installed from elsewhere can resolve to the wrong repo
+/// (a 404 there simply renders as unknown) — and it only ever feeds the
+/// informational latest/changelog display, never an update argv.
+pub fn upstream_plugin_repo(
+    name: &str,
+    is_core: bool,
+    recorded: Option<&PluginRepo>,
+    catalog: Option<&PluginCatalogEntry>,
+) -> Option<PluginRepo> {
+    if is_core {
+        return Some(PluginRepo::dokku_core());
+    }
+    if let Some(recorded) = recorded {
+        return Some(recorded.clone());
+    }
+    if let Some(entry) = catalog {
+        if let Some(repo) = github_repo_from_url(entry.url) {
+            return Some(repo);
+        }
+    }
+    if is_valid_plugin_name(name) {
+        PluginRepo::new("dokku", &format!("dokku-{name}"))
+    } else {
+        None
+    }
+}
+
+/// The latest upstream version of a plugin and where its changelog lives
+/// (the GitHub release page, or the repo's releases index when the latest
+/// version came from a bare tag).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestPluginVersion {
+    pub version: String,
+    pub changelog_url: String,
+}
+
+/// Parses a dotted-numeric version (`1.42.1`, `v0.38.34`, `2.7`) into its
+/// numeric components. Anything else (branch names, `1.0.0-beta`, empty)
+/// returns `None` and simply never compares as newer/older.
+pub fn parse_dotted_version(value: &str) -> Option<Vec<u64>> {
+    let value = value.trim();
+    let value = value
+        .strip_prefix('v')
+        .or_else(|| value.strip_prefix('V'))
+        .unwrap_or(value);
+    if value.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in value.split('.') {
+        if part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        parts.push(part.parse().ok()?);
+    }
+    (parts.len() <= 6).then_some(parts)
+}
+
+/// Compares two dotted-numeric versions component-wise, padding the shorter
+/// with zeros (`1.42` < `1.42.1`, `2.7.0` == `2.7`).
+pub fn compare_dotted_version(left: &[u64], right: &[u64]) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let len = left.len().max(right.len());
+    for index in 0..len {
+        let a = left.get(index).copied().unwrap_or(0);
+        let b = right.get(index).copied().unwrap_or(0);
+        match a.cmp(&b) {
+            Ordering::Equal => {}
+            ordering => return ordering,
+        }
+    }
+    Ordering::Equal
+}
+
+/// Whether `latest` is a strictly newer dotted-numeric version than
+/// `installed`. Unparseable inputs are never "newer".
+pub fn is_newer_version(installed: &str, latest: &str) -> bool {
+    let (Some(installed), Some(latest)) = (
+        parse_dotted_version(installed),
+        parse_dotted_version(latest),
+    ) else {
+        return false;
+    };
+    compare_dotted_version(&installed, &latest) == std::cmp::Ordering::Less
+}
+
+/// Display form of an upstream tag: the leading `v` is stripped when the
+/// remainder is a dotted-numeric version (core tags are `v0.38.34`, plugin
+/// tags are bare `2.7.0`, installed versions print without the `v`).
+pub fn normalize_version_tag(tag: &str) -> String {
+    let tag = tag.trim();
+    if parse_dotted_version(tag).is_some() {
+        tag.strip_prefix('v')
+            .or_else(|| tag.strip_prefix('V'))
+            .unwrap_or(tag)
+            .to_owned()
+    } else {
+        tag.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,5 +551,148 @@ mod tests {
         let mut disabled = service.clone();
         disabled.enabled = false;
         assert!(!disabled.can_update());
+    }
+
+    #[test]
+    fn github_repos_parse_from_every_accepted_url_shape() {
+        let cases = [
+            "https://github.com/dokku/dokku-redis.git",
+            "https://github.com/dokku/dokku-redis",
+            "https://user:tok3n@github.com/org/dokku-myplugin.git",
+            "ssh://git@github.com/org/repo.git",
+            "ssh://git@github.com:2222/org/repo.git",
+            "git://github.com/org/repo.git",
+            "git+ssh://git@github.com/org/repo.git",
+            "git@github.com:org/repo.git",
+        ];
+        for url in cases {
+            let repo = github_repo_from_url(url).unwrap_or_else(|| panic!("{url}"));
+            // Credentials never survive into the parsed repo.
+            assert!(!repo.key().contains("tok3n"), "{url} -> {}", repo.key());
+            assert!(
+                !repo.owner.contains('@') && !repo.owner.contains(':'),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            github_repo_from_url("https://github.com/dokku/dokku-redis.git").expect("redis"),
+            PluginRepo::new("dokku", "dokku-redis").expect("repo")
+        );
+        assert_eq!(
+            github_repo_from_url("git@github.com:org/repo.git").expect("scp"),
+            PluginRepo::new("org", "repo").expect("repo")
+        );
+        for url in [
+            "https://gitlab.com/org/repo.git",
+            "https://example.com/plugin.tar.gz",
+            // Tarball file paths name a file, not a repo, even on github.com.
+            "https://github.com/org/dokku-foo.tar.gz",
+            "https://github.com/org/dokku-foo.tgz",
+            "https://github.com/onlyowner",
+            "https://github.com",
+            "file:///tmp/plugin",
+            "github.com/org/repo",
+            "",
+            "https://github.com/org/re po.git",
+        ] {
+            assert_eq!(github_repo_from_url(url), None, "{url}");
+        }
+        // Keys round-trip case-insensitively.
+        let repo = PluginRepo::new("Dokku", "Dokku-Redis").expect("repo");
+        assert_eq!(repo.key(), "dokku/dokku-redis");
+        assert_eq!(
+            PluginRepo::from_key(&repo.key()),
+            PluginRepo::new("dokku", "dokku-redis")
+        );
+        assert_eq!(PluginRepo::from_key("noslash"), None);
+        assert_eq!(PluginRepo::from_key("../evil"), None);
+    }
+
+    #[test]
+    fn upstream_resolution_prefers_core_then_recorded_then_catalog_then_convention() {
+        let recorded = PluginRepo::new("fork", "dokku-redis").expect("repo");
+        let catalog = catalog_entry("redis");
+        // Core always resolves to dokku/dokku.
+        assert_eq!(
+            upstream_plugin_repo("apps", true, None, None),
+            Some(PluginRepo::dokku_core())
+        );
+        // A recorded source (installed from a fork via this UI) wins over
+        // the catalog entry for the same name.
+        assert_eq!(
+            upstream_plugin_repo("redis", false, Some(&recorded), catalog),
+            Some(recorded.clone())
+        );
+        assert_eq!(
+            upstream_plugin_repo("redis", false, None, catalog),
+            PluginRepo::new("dokku", "dokku-redis")
+        );
+        // Pre-existing third-party plugins fall back to the dokku-org
+        // convention (e.g. redirect on the target host).
+        assert_eq!(
+            upstream_plugin_repo("redirect", false, None, None),
+            PluginRepo::new("dokku", "dokku-redirect")
+        );
+        // Names that cannot form a repo segment resolve to nothing.
+        assert_eq!(upstream_plugin_repo("two words", false, None, None), None);
+        assert_eq!(upstream_plugin_repo("-bad", false, None, None), None);
+        // Every catalog URL resolves to its own dokku-org repo.
+        for entry in PLUGIN_CATALOG {
+            assert_eq!(
+                upstream_plugin_repo(entry.name, false, None, Some(entry)),
+                PluginRepo::new("dokku", &format!("dokku-{}", entry.name)),
+                "{}",
+                entry.name
+            );
+        }
+    }
+
+    #[test]
+    fn effective_names_prefer_valid_overrides() {
+        assert_eq!(
+            effective_plugin_name("https://github.com/org/dokku-foo.git", Some("bar")),
+            Some("bar".to_owned())
+        );
+        assert_eq!(
+            effective_plugin_name("https://github.com/org/dokku-foo.git", None),
+            Some("foo".to_owned())
+        );
+        assert_eq!(
+            effective_plugin_name("https://github.com/org/dokku-foo.git", Some("two words")),
+            Some("foo".to_owned())
+        );
+        assert_eq!(
+            effective_plugin_name("https://example.com/.git", None),
+            None
+        );
+    }
+
+    #[test]
+    fn dotted_versions_parse_compare_and_normalize() {
+        assert_eq!(parse_dotted_version("1.42.1"), Some(vec![1, 42, 1]));
+        assert_eq!(parse_dotted_version("v0.38.34"), Some(vec![0, 38, 34]));
+        assert_eq!(parse_dotted_version(" V2.7 "), Some(vec![2, 7]));
+        for value in [
+            "",
+            "v",
+            "main",
+            "1.0.0-beta",
+            "1..2",
+            "1.2.x",
+            "1.2.3.4.5.6.7",
+        ] {
+            assert_eq!(parse_dotted_version(value), None, "{value}");
+        }
+        assert!(is_newer_version("1.42.1", "1.43.0"));
+        assert!(is_newer_version("0.38.4", "v0.38.34"));
+        assert!(is_newer_version("1.42", "1.42.1"));
+        assert!(!is_newer_version("2.7.0", "2.7"));
+        assert!(!is_newer_version("2.7.0", "2.7.0"));
+        assert!(!is_newer_version("1.43.0", "1.42.1"));
+        assert!(!is_newer_version("main", "1.0.0"));
+        assert!(!is_newer_version("1.0.0", "main"));
+        assert_eq!(normalize_version_tag("v0.38.34"), "0.38.34");
+        assert_eq!(normalize_version_tag("2.7.0"), "2.7.0");
+        assert_eq!(normalize_version_tag("nightly"), "nightly");
     }
 }

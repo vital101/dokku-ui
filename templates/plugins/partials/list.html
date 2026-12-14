@@ -1,11 +1,12 @@
 <div class="space-y-6">
   {% if can_manage %}
-  <div class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
-    <h2 class="text-sm font-medium text-white">Add a plugin</h2>
+  <details class="rounded-lg border border-slate-800 bg-slate-900/50 p-5">
+    <summary class="cursor-pointer text-sm font-medium text-white">Add a plugin</summary>
     <form method="post" action="/plugins/install"
           hx-post="/plugins/install" hx-target="#modal-content" hx-swap="innerHTML"
           data-action-form class="mt-3 grid gap-3 sm:grid-cols-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if show_core %}<input type="hidden" name="show_core" value="on">{% endif %}
       <div class="sm:col-span-2">
         <label for="plugin-catalog" class="block text-xs font-medium text-slate-300">Catalog</label>
         <select id="plugin-catalog" name="catalog" class="field mt-1">
@@ -47,12 +48,33 @@
         </p>
       </div>
     </form>
-  </div>
+  </details>
   {% endif %}
 
-  {% if plugins.is_empty() %}
+  {% if !inventory_empty %}
+  <form method="get" action="/plugins/partials/list"
+        hx-get="/plugins/partials/list" hx-trigger="change"
+        hx-target="#app-panel" hx-swap="innerHTML"
+        class="flex items-center gap-2">
+    <label class="flex items-center gap-2 text-sm text-slate-300">
+      <input type="checkbox" name="show_core" value="on" class="h-4 w-4 accent-blue-600"
+             {% if show_core %}checked{% endif %}>
+      Show core plugins{% if !show_core && hidden_core_count > 0 %} ({{ hidden_core_count }} hidden){% endif %}
+    </label>
+    <noscript>
+      <button type="submit"
+              class="rounded-md bg-slate-800 px-2 py-1 text-xs text-slate-200 hover:bg-slate-700">Apply</button>
+    </noscript>
+  </form>
+  {% endif %}
+
+  {% if inventory_empty %}
   <div class="rounded-lg border border-dashed border-slate-800 p-10 text-center">
     <p class="text-sm text-slate-400">No plugins were reported by <span class="font-mono">plugin:list</span>.</p>
+  </div>
+  {% else if plugins.is_empty() %}
+  <div class="rounded-lg border border-dashed border-slate-800 p-10 text-center">
+    <p class="text-sm text-slate-400">Only core plugins are installed — tick <span class="font-medium text-slate-200">Show core plugins</span> above to see them; they update via dokku itself.</p>
   </div>
   {% else %}
   <div class="overflow-hidden rounded-lg border border-slate-800 bg-slate-900/50">
@@ -62,6 +84,7 @@
         <tr>
           <th class="px-4 py-3">Plugin</th>
           <th class="px-4 py-3">Version</th>
+          <th class="px-4 py-3">Latest</th>
           <th class="px-4 py-3">Status</th>
           <th class="px-4 py-3">Description</th>
           <th class="px-4 py-3"></th>
@@ -72,6 +95,20 @@
         <tr class="border-b border-slate-800/50 last:border-0">
           <td class="px-4 py-3 font-mono text-xs font-medium text-white">{{ plugin.name }}</td>
           <td class="px-4 py-3 font-mono text-xs text-slate-300">{{ plugin.version }}</td>
+          <td class="px-4 py-3 text-xs">
+            {% if plugin.has_latest %}
+            <span class="font-mono text-slate-300">{{ plugin.latest_version }}</span>
+            {% if plugin.update_available %}
+            <span class="ml-2 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-300">Update available</span>
+            {% endif %}
+            {% if !plugin.changelog_url.is_empty() %}
+            <a href="{{ plugin.changelog_url }}" target="_blank" rel="noopener noreferrer"
+               class="ml-2 text-blue-300 hover:underline">Changelog ↗</a>
+            {% endif %}
+            {% else %}
+            <span class="text-slate-500" title="Latest version unknown">—</span>
+            {% endif %}
+          </td>
           <td class="px-4 py-3 text-xs text-slate-300">
             {% if plugin.is_core %}Core{% else if plugin.enabled %}Enabled{% else %}Disabled{% endif %}
           </td>
@@ -84,6 +121,7 @@
                   data-action-form class="flex items-center justify-end gap-2">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="name" value="{{ plugin.name }}">
+              {% if show_core %}<input type="hidden" name="show_core" value="on">{% endif %}
               <input type="text" name="committish" placeholder="tag / branch (optional)"
                      aria-label="Committish for {{ plugin.name }}"
                      class="field w-44 font-mono text-xs">
@@ -107,6 +145,11 @@
   </div>
   {% endif %}
 
+  <p class="text-xs text-slate-500">
+    Latest versions come from GitHub releases, cached in the UI database
+    (<span class="font-mono">PLUGIN_VERSIONS_TTL_SECS=0</span> disables the lookup); an em dash means no
+    upstream was found for that plugin.
+  </p>
   <p class="text-xs text-slate-500">
     To remove a plugin, run <span class="font-mono text-slate-300">sudo dokku plugin:uninstall &lt;name&gt;</span> in a terminal.
   </p>

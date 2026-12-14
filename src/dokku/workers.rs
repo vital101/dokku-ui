@@ -6,6 +6,7 @@ use crate::domain::AppName;
 use crate::domain::command::DokkuCommand;
 use crate::domain::job::{CompletionRefresh, JobPayload, JobSpec};
 use crate::domain::parse::{parse_app_links, parse_ps_report};
+use crate::domain::plugin::{effective_plugin_name, github_repo_from_url};
 use crate::domain::service_name::ServiceName;
 use crate::domain::service_plugin::ServicePlugin;
 use crate::storage::runs::{RunOutcome, SqliteRunsRepo};
@@ -110,6 +111,7 @@ async fn execute_job(state: AppState, job_id: String, owner: String) {
                 redirect: job.payload.completion.redirect,
             };
             record_service_image_config(&state, &job.payload.plan).await;
+            record_plugin_source(&state, &job.payload.plan).await;
             record_deploy_outcomes(&state, &job.payload.plan, true).await;
             maybe_spawn_capabilities_refresh(&state, &job.payload.plan);
             maybe_spawn_health_check(&state, &job.payload.plan);
@@ -373,6 +375,35 @@ fn maybe_spawn_capabilities_refresh(state: &AppState, plan: &[JobSpec]) {
             tracing::warn!(error = %err, "capabilities refresh after plugin change failed");
         }
     });
+}
+
+/// Records where a successfully installed plugin came from, so the Plugins
+/// page can resolve its latest upstream version. Only the sanitised
+/// `owner/repo` key is stored — credentials in a custom URL never persist
+/// here. Non-GitHub sources record nothing (their latest stays unknown).
+/// Like the service custom-env bookkeeping, this follows the successful
+/// command rather than preceding it, and failures only warn.
+async fn record_plugin_source(state: &AppState, plan: &[JobSpec]) {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    for spec in plan {
+        let JobSpec::PluginInstall { url, name, .. } = spec else {
+            continue;
+        };
+        let Some(name) = effective_plugin_name(url, name.as_deref()) else {
+            continue;
+        };
+        let Some(repo) = github_repo_from_url(url) else {
+            continue;
+        };
+        if let Err(err) = state.plugin_sources.put(&name, &repo.key(), now).await {
+            tracing::warn!(
+                plugin = %name,
+                repo = %repo.key(),
+                error = %err,
+                "failed to record plugin source"
+            );
+        }
+    }
 }
 
 async fn put_service_env(state: &AppState, plugin: &str, service: &str, custom_env: &str) {

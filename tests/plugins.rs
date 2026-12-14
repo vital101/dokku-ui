@@ -1,5 +1,6 @@
 mod common;
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use actix_web::cookie::Cookie;
@@ -7,12 +8,13 @@ use actix_web::http::StatusCode;
 use actix_web::test;
 
 use common::{
-    complete_setup, extract_csrf, form_request, get_body, login, run_url, seed_user_with_role,
-    test_state_with_shared_client,
+    complete_setup, extract_csrf, form_request, get_body, latest_version, login, run_url,
+    seed_user_with_role, set_plugin_versions, test_state_with_shared_client,
 };
 
 use dokku_ui::auth::rbac::Role;
 use dokku_ui::dokku::{DokkuError, DokkuOutput, MockClient};
+use dokku_ui::domain::PluginRepo;
 use dokku_ui::domain::command::DokkuCommand;
 use dokku_ui::web::build_app;
 
@@ -130,13 +132,26 @@ async fn plugins_partial_lists_plugins_and_catalog() {
         !body.contains("<!doctype html>"),
         "fragment, not a full page"
     );
-    // Core plugin: badged, no update form.
-    assert!(body.contains("apps"), "{body}");
-    assert!(body.contains("Core"));
+    // The add area starts collapsed and core plugins are hidden by default.
+    assert!(body.contains("<details"), "add area is collapsible: {body}");
     assert!(
-        !body.contains(r#"name="name" value="apps""#),
-        "core plugins get no update form: {body}"
+        !body.contains("<details open"),
+        "add area starts collapsed: {body}"
     );
+    assert!(body.contains("Show core plugins"), "{body}");
+    assert!(
+        body.contains("hidden"),
+        "hidden core count labelled: {body}"
+    );
+    assert!(
+        !body.contains("checked"),
+        "core filter starts unticked: {body}"
+    );
+    assert!(
+        !body.contains("00_dokku-standard"),
+        "core rows hidden by default: {body}"
+    );
+    assert!(!body.contains("Core"), "no core badges by default: {body}");
     // Third-party enabled plugins get an update form.
     assert!(body.contains(r#"hx-post="/plugins/update""#), "{body}");
     assert!(body.contains(r#"value="letsencrypt""#));
@@ -152,6 +167,11 @@ async fn plugins_partial_lists_plugins_and_catalog() {
         "{body} disagrees"
     );
     assert!(!body.contains(r#"<option value="mariadb" disabled""#));
+    // Latest column exists but stays unknown with lookups disabled (the
+    // default test store), for every row.
+    assert!(body.contains(">Latest<"), "{body}");
+    assert!(body.contains(r#"title="Latest version unknown""#), "{body}");
+    assert!(!body.contains("Update available"), "{body}");
     // Removal stays terminal-only.
     assert!(body.contains("plugin:uninstall"));
     assert!(body.contains(r#"hx-post="/plugins/install""#));
@@ -819,4 +839,311 @@ async fn install_non_htmx_queues_and_flashes() {
     .await;
     let body = get_body(resp).await;
     assert!(body.contains("Queued: install plugin"), "{body}");
+}
+
+#[tokio::test]
+async fn show_core_request_reveals_core_plugins() {
+    let (state, _client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    // Default: core rows hidden, filter unticked.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(!body.contains("00_dokku-standard"), "{body}");
+    assert!(!body.contains("checked"), "{body}");
+
+    // ?show_core=on: core rows appear badged (still with no update form) and
+    // the filter renders ticked; third-party update forms remain.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list?show_core=on")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("00_dokku-standard"), "{body}");
+    assert!(body.contains("Core"), "{body}");
+    assert!(body.contains("checked"), "filter stays ticked: {body}");
+    assert!(
+        !body.contains(r#"name="name" value="apps""#),
+        "core plugins get no update form: {body}"
+    );
+    assert!(body.contains(r#"name="name" value="redis""#), "{body}");
+}
+
+#[tokio::test]
+async fn only_core_plugins_message_when_core_hidden() {
+    let list = "  apps                0.38.4 enabled    dokku core apps plugin\n  \
+                cron                0.38.4 enabled    dokku core cron plugin\n"
+        .to_owned();
+    let client = MockClient::new().stub(DokkuCommand::PluginList, Ok(DokkuOutput::ok(list)));
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("Only core plugins are installed"), "{body}");
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list?show_core=on")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains(">apps<"), "{body}");
+    assert!(!body.contains("Only core plugins are installed"), "{body}");
+}
+
+#[tokio::test]
+async fn latest_column_shows_latest_badge_and_changelog() {
+    let (mut state, _client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let mut versions = HashMap::new();
+    versions.insert(
+        "dokku/dokku-redis".to_owned(),
+        latest_version(
+            "1.43.0",
+            "https://github.com/dokku/dokku-redis/releases/tag/1.43.0",
+        ),
+    );
+    versions.insert(
+        "dokku/dokku-letsencrypt".to_owned(),
+        latest_version(
+            "0.20.4",
+            "https://github.com/dokku/dokku-letsencrypt/releases/tag/0.20.4",
+        ),
+    );
+    versions.insert(
+        "dokku/dokku".to_owned(),
+        latest_version(
+            "0.38.34",
+            "https://github.com/dokku/dokku/releases/tag/v0.38.34",
+        ),
+    );
+    set_plugin_versions(&mut state, versions);
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains(">Latest<"), "{body}");
+    // Redis (1.42.1 installed) is behind the canned latest: badge + link.
+    assert!(body.contains("1.43.0"), "redis latest: {body}");
+    assert_eq!(
+        body.matches("Update available").count(),
+        1,
+        "only redis is behind by default: {body}"
+    );
+    assert!(body.contains(r#"href="https://github.com/dokku/dokku-redis/releases/tag/1.43.0""#));
+    // Letsencrypt is already at its latest: shown, linked, but no badge.
+    assert!(body.contains("0.20.4"), "{body}");
+    assert!(
+        body.contains(r#"href="https://github.com/dokku/dokku-letsencrypt/releases/tag/0.20.4""#)
+    );
+    // Plugins with no canned upstream (mongo, mysql, redirect, ...) render
+    // the unknown dash.
+    assert!(body.contains(r#"title="Latest version unknown""#), "{body}");
+
+    // Core rows share the single dokku/dokku lookup and its changelog link.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list?show_core=on")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("00_dokku-standard"), "{body}");
+    assert!(body.contains("0.38.34"), "core latest: {body}");
+    assert!(body.contains(r#"href="https://github.com/dokku/dokku/releases/tag/v0.38.34""#));
+}
+
+#[tokio::test]
+async fn recorded_source_drives_latest_display() {
+    let list = format!("{PLUGIN_LIST}  myplugin           1.0.0 enabled    my custom plugin\n");
+    let client = MockClient::new().stub(DokkuCommand::PluginList, Ok(DokkuOutput::ok(list)));
+    let (mut state, _client, _dir) = test_state_with_shared_client(client).await;
+    // Installed earlier through this UI from a fork: the recorded repo wins
+    // over the dokku-org convention guess (which has no canned version).
+    state
+        .plugin_sources
+        .put("myplugin", "myorg/dokku-myplugin", 1)
+        .await
+        .expect("seed source");
+    let mut versions = HashMap::new();
+    versions.insert(
+        "myorg/dokku-myplugin".to_owned(),
+        latest_version(
+            "2.0.0",
+            "https://github.com/myorg/dokku-myplugin/releases/tag/2.0.0",
+        ),
+    );
+    set_plugin_versions(&mut state, versions);
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins/partials/list")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("2.0.0"), "recorded-source latest: {body}");
+    assert!(body.contains("Update available"), "{body}");
+    assert!(body.contains(r#"href="https://github.com/myorg/dokku-myplugin/releases/tag/2.0.0""#));
+}
+
+#[tokio::test]
+async fn install_records_sanitised_github_source() {
+    let expected = install_call(
+        "https://user:tok3n@github.com/myorg/dokku-myplugin.git",
+        None,
+        None,
+    );
+    let client = plugins_client().stub(
+        expected,
+        Ok(DokkuOutput::ok("-----> Plugin myplugin enabled\n")),
+    );
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    let sources = state.plugin_sources.clone();
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/install",
+            format!(
+                "csrf_token={csrf}&catalog=&url=https%3A%2F%2Fuser%3Atok3n%40github.com%2Fmyorg%2Fdokku-myplugin.git&name=&committish=&confirmed=on"
+            ),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    let events = sse_events(&app, &run_url(&body), &cookie).await;
+    assert!(events.contains(r#""ok":true"#), "{events}");
+
+    // The worker records the sanitised owner/repo on success (before the
+    // run's done event); poll briefly in case of scheduling jitter. The
+    // credentialed URL's secret never reaches the stored key.
+    let mut found = None;
+    for _ in 0..100 {
+        found = sources.get("myplugin").await.expect("get source");
+        if found.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        found,
+        PluginRepo::new("myorg", "dokku-myplugin"),
+        "recorded source is the credential-free owner/repo"
+    );
+}
+
+#[tokio::test]
+async fn update_refresh_preserves_show_core_filter() {
+    let expected = DokkuCommand::PluginUpdate {
+        name: "redis".into(),
+        committish: None,
+    };
+    let client = plugins_client().stub(expected, Ok(DokkuOutput::ok("Plugin (redis) updated\n")));
+    let (state, _client, _dir) = test_state_with_shared_client(client).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    // htmx: the run fragment's refresh URL keeps the filter.
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/update",
+            format!("csrf_token={csrf}&name=redis&committish=&confirmed=on&show_core=on"),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(body.contains("data-run-url"), "{body}");
+    assert!(
+        body.contains(r#"data-refresh="/plugins/partials/list?show_core=on""#),
+        "refresh preserves the filter: {body}"
+    );
+    let events = sse_events(&app, &run_url(&body), &cookie).await;
+    assert!(events.contains(r#""ok":true"#), "{events}");
+
+    // No-JS: the redirect back to the page preserves it too — and the shell
+    // must actually carry the filter into its initial partial load, not
+    // just the redirect URL.
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/plugins/update",
+            format!("csrf_token={csrf}&name=redis&committish=&confirmed=on&show_core=on"),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+    assert_eq!(common::location(&resp), "/plugins?show_core=on");
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/plugins?show_core=on")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = get_body(resp).await;
+    assert!(
+        body.contains(r#"hx-get="/plugins/partials/list?show_core=on""#),
+        "shell initial load carries the filter: {body}"
+    );
 }

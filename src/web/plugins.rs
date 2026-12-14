@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use actix_session::Session;
 use actix_web::{HttpRequest, HttpResponse, web};
 use askama::Template;
@@ -8,8 +10,8 @@ use crate::domain::git::{is_valid_git_ref, mask_url_credentials, remote_secret_f
 use crate::domain::job::JobSpec;
 use crate::domain::parse_plugin_list;
 use crate::domain::plugin::{
-    PLUGIN_CATALOG, PluginInfo, catalog_entry, derived_plugin_name, is_valid_plugin_name,
-    is_valid_plugin_url,
+    LatestPluginVersion, PLUGIN_CATALOG, PluginInfo, catalog_entry, derived_plugin_name,
+    is_newer_version, is_valid_plugin_name, is_valid_plugin_url, upstream_plugin_repo,
 };
 use crate::error::AppError;
 use crate::storage::runs::TargetKind;
@@ -30,6 +32,10 @@ struct PluginsPage<'a> {
     email: &'a str,
     csrf_token: &'a str,
     flash: Option<&'a FlashMessage>,
+    /// Initial partial load URL, carrying `?show_core=on` when the page was
+    /// reached with the filter set (e.g. the non-htmx redirect); bare =
+    /// core hidden, the default.
+    partial_url: &'a str,
 }
 
 struct PluginRowView {
@@ -39,18 +45,31 @@ struct PluginRowView {
     enabled: bool,
     is_core: bool,
     can_update: bool,
+    /// Latest upstream version when a lookup resolved one (empty renders as
+    /// an em dash; `has_latest` gates the cell).
+    latest_version: String,
+    changelog_url: String,
+    has_latest: bool,
+    update_available: bool,
 }
 
-impl From<&PluginInfo> for PluginRowView {
-    fn from(info: &PluginInfo) -> Self {
-        Self {
-            name: info.name.clone(),
-            version: info.version.clone(),
-            description: info.description.clone(),
-            enabled: info.enabled,
-            is_core: info.is_core(),
-            can_update: info.can_update(),
-        }
+fn plugin_row(info: &PluginInfo, latest: Option<&LatestPluginVersion>) -> PluginRowView {
+    PluginRowView {
+        name: info.name.clone(),
+        version: info.version.clone(),
+        description: info.description.clone(),
+        enabled: info.enabled,
+        is_core: info.is_core(),
+        can_update: info.can_update(),
+        latest_version: latest
+            .map(|latest| latest.version.clone())
+            .unwrap_or_default(),
+        changelog_url: latest
+            .map(|latest| latest.changelog_url.clone())
+            .unwrap_or_default(),
+        has_latest: latest.is_some(),
+        update_available: latest
+            .is_some_and(|latest| is_newer_version(&info.version, &latest.version)),
     }
 }
 
@@ -69,6 +88,9 @@ struct PluginsPartial<'a> {
     plugins: Vec<PluginRowView>,
     catalog: Vec<CatalogView>,
     can_manage: bool,
+    show_core: bool,
+    hidden_core_count: usize,
+    inventory_empty: bool,
 }
 
 #[derive(Template)]
@@ -102,21 +124,36 @@ struct ConfirmView {
     submit_label: String,
 }
 
-pub async fn index(state: web::Data<AppState>, session: Session) -> Result<HttpResponse, AppError> {
+pub async fn index(
+    state: web::Data<AppState>,
+    session: Session,
+    query: web::Query<ListQuery>,
+) -> Result<HttpResponse, AppError> {
     let user = current_user(&state, &session).await?;
     let csrf_token = ensure_csrf(&session).await?;
     let flash = take_flash(&session);
+    let partial_url = list_refresh_url(truthy_flag(&query.show_core));
 
     render(&PluginsPage {
         email: &user.email,
         csrf_token: &csrf_token,
         flash: flash.as_ref(),
+        partial_url: &partial_url,
     })
+}
+
+#[derive(Deserialize)]
+pub struct ListQuery {
+    /// Core plugins are hidden unless this is a truthy flag value; a fresh
+    /// visit (no query) therefore always defaults to hidden.
+    #[serde(default)]
+    show_core: Option<String>,
 }
 
 pub async fn list_partial(
     state: web::Data<AppState>,
     session: Session,
+    query: web::Query<ListQuery>,
 ) -> Result<HttpResponse, AppError> {
     let user = current_user(&state, &session).await?;
 
@@ -124,6 +161,9 @@ pub async fn list_partial(
         Ok(plugins) => plugins,
         Err(err) => return error_fragment(LIST_PARTIAL_URL, &err.to_string()),
     };
+    let show_core = truthy_flag(&query.show_core);
+    let hidden_core_count = plugins.iter().filter(|plugin| plugin.is_core()).count();
+    let inventory_empty = plugins.is_empty();
     let catalog = PLUGIN_CATALOG
         .iter()
         .map(|entry| {
@@ -141,14 +181,64 @@ pub async fn list_partial(
         })
         .collect();
 
+    // Latest-version lookups resolve per displayed row: core rows share the
+    // dokku/dokku lookup, recorded UI-install sources beat the catalog, and
+    // anything else falls back to the dokku-org naming convention. A failed
+    // source read only loses the recorded entries (the fallbacks still
+    // apply); the version store itself never errors.
+    let recorded = match state.plugin_sources.all().await {
+        Ok(sources) => sources,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to load recorded plugin sources");
+            HashMap::new()
+        }
+    };
+    let displayed: Vec<_> = plugins
+        .iter()
+        .filter(|plugin| show_core || !plugin.is_core())
+        .map(|plugin| {
+            (
+                plugin,
+                upstream_plugin_repo(
+                    &plugin.name,
+                    plugin.is_core(),
+                    recorded.get(&plugin.name),
+                    catalog_entry(&plugin.name),
+                ),
+            )
+        })
+        .collect();
+    let repos: Vec<_> = displayed
+        .iter()
+        .filter_map(|(_, repo)| repo.clone())
+        .collect();
+    let latest = if repos.is_empty() {
+        HashMap::new()
+    } else {
+        state.plugin_versions.latest_versions(&repos).await
+    };
+    let rows = displayed
+        .iter()
+        .map(|(info, repo)| {
+            let latest = repo
+                .as_ref()
+                .and_then(|repo| latest.get(&repo.key()))
+                .and_then(|found| found.as_ref());
+            plugin_row(info, latest)
+        })
+        .collect();
+
     let csrf_token = ensure_csrf(&session).await?;
     render(&PluginsPartial {
         csrf_token: &csrf_token,
-        plugins: plugins.iter().map(PluginRowView::from).collect(),
+        plugins: rows,
         catalog,
         // The middleware already restricts /plugins* to admins; the flag
         // keeps the template honest if that ever changes.
         can_manage: user.role.is_admin(),
+        show_core,
+        hidden_core_count,
+        inventory_empty,
     })
 }
 
@@ -165,6 +255,9 @@ pub struct InstallForm {
     name: String,
     committish: String,
     confirmed: String,
+    /// Preserves the list's core-visibility filter across the run refresh.
+    #[serde(default)]
+    show_core: String,
 }
 
 pub async fn install(
@@ -177,6 +270,7 @@ pub async fn install(
     let catalog_name = form.catalog.trim().to_owned();
     let raw_url = form.url.trim().to_owned();
     let raw_name = form.name.trim().to_owned();
+    let show_core = show_core_requested(&form.show_core);
     let committish = match parse_committish(&form.committish) {
         Ok(committish) => committish,
         Err(message) => return form_error(&session, &req, message),
@@ -291,6 +385,10 @@ pub async fn install(
                         name: "committish",
                         value: form.committish.trim().to_owned(),
                     },
+                    HiddenField {
+                        name: "show_core",
+                        value: form.show_core.trim().to_owned(),
+                    },
                 ],
                 submit_label: "Install plugin".to_owned(),
             },
@@ -315,7 +413,7 @@ pub async fn install(
                 plan,
                 completion,
                 redactions,
-                refresh_url: Some(LIST_PARTIAL_URL.to_owned()),
+                refresh_url: Some(list_refresh_url(show_core)),
             },
         )
         .await;
@@ -336,7 +434,7 @@ pub async fn install(
         FlashLevel::Success,
         format!("Queued: install plugin '{subject}'."),
     );
-    Ok(see_other("/plugins"))
+    Ok(see_other(&plugins_index_url(show_core)))
 }
 
 #[derive(Deserialize)]
@@ -344,6 +442,9 @@ pub struct UpdateForm {
     name: String,
     committish: String,
     confirmed: String,
+    /// Preserves the list's core-visibility filter across the run refresh.
+    #[serde(default)]
+    show_core: String,
 }
 
 pub async fn update(
@@ -354,6 +455,7 @@ pub async fn update(
 ) -> Result<HttpResponse, AppError> {
     let form = form.0;
     let name = form.name.trim().to_owned();
+    let show_core = show_core_requested(&form.show_core);
     if !is_valid_plugin_name(&name) {
         return form_error(&session, &req, "Invalid plugin name.".to_owned());
     }
@@ -428,6 +530,10 @@ pub async fn update(
                         name: "committish",
                         value: form.committish.trim().to_owned(),
                     },
+                    HiddenField {
+                        name: "show_core",
+                        value: form.show_core.trim().to_owned(),
+                    },
                 ],
                 submit_label: "Update plugin".to_owned(),
             },
@@ -452,7 +558,7 @@ pub async fn update(
                 plan,
                 completion,
                 redactions: Vec::new(),
-                refresh_url: Some(LIST_PARTIAL_URL.to_owned()),
+                refresh_url: Some(list_refresh_url(show_core)),
             },
         )
         .await;
@@ -473,7 +579,7 @@ pub async fn update(
         FlashLevel::Success,
         format!("Queued: update plugin '{name}'."),
     );
-    Ok(see_other("/plugins"))
+    Ok(see_other(&plugins_index_url(show_core)))
 }
 
 fn parse_committish(raw: &str) -> Result<Option<String>, String> {
@@ -490,6 +596,32 @@ fn parse_committish(raw: &str) -> Result<Option<String>, String> {
 
 fn is_confirmed(value: &str) -> bool {
     value.trim() == "on"
+}
+
+fn truthy_flag(value: &Option<String>) -> bool {
+    matches!(value.as_deref(), Some("on" | "1" | "true"))
+}
+
+fn show_core_requested(raw: &str) -> bool {
+    matches!(raw.trim(), "on" | "1" | "true")
+}
+
+/// The list partial URL after a run completes, keeping the operator's
+/// core-visibility choice instead of snapping back to the hidden default.
+fn list_refresh_url(show_core: bool) -> String {
+    if show_core {
+        format!("{LIST_PARTIAL_URL}?show_core=on")
+    } else {
+        LIST_PARTIAL_URL.to_owned()
+    }
+}
+
+fn plugins_index_url(show_core: bool) -> String {
+    if show_core {
+        "/plugins?show_core=on".to_owned()
+    } else {
+        "/plugins".to_owned()
+    }
 }
 
 /// Renders the plan's argv for the confirm card, with URL credentials masked

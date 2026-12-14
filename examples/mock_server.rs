@@ -28,11 +28,13 @@ use dokku_ui::dokku::{
 use dokku_ui::domain::capabilities::CapabilityFamily;
 use dokku_ui::domain::command::DokkuCommand;
 use dokku_ui::images::{ImageTagError, ImageTagSource, ImageTagStore};
+use dokku_ui::plugin_versions::PluginVersionStore;
 use dokku_ui::settings::Settings;
 use dokku_ui::storage;
 use dokku_ui::storage::deploy_sources::SqliteDeploySources;
 use dokku_ui::storage::image_tags::SqliteImageTagCache;
 use dokku_ui::storage::jobs::SqliteJobsRepo;
+use dokku_ui::storage::plugin_versions::{SqlitePluginSources, SqlitePluginVersionCache};
 use dokku_ui::storage::runs::SqliteRunsRepo;
 use dokku_ui::storage::service_image_config::SqliteServiceImageConfig;
 use dokku_ui::storage::webhooks::SqliteWebhooksRepo;
@@ -316,6 +318,11 @@ async fn main() -> std::io::Result<()> {
         deploy_sources: Arc::new(SqliteDeploySources::new(pool.clone())),
         capabilities,
         image_tags,
+        // The mock server stays offline: latest-version lookups are disabled.
+        plugin_versions: Arc::new(PluginVersionStore::disabled(SqlitePluginVersionCache::new(
+            pool.clone(),
+        ))),
+        plugin_sources: Arc::new(SqlitePluginSources::new(pool.clone())),
         service_image_config: Arc::new(SqliteServiceImageConfig::new(pool.clone())),
         db: pool,
         settings: settings.clone(),

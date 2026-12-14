@@ -67,8 +67,10 @@ pub use parse::{LOG_LINES_DEFAULT, LOG_LINES_MAX, LOG_LINES_MIN, ParseError, cla
 pub use password::{Password, PasswordError};
 pub use password_reset::{RESET_TTL_SECS, hash_token, is_plausible_token, reset_url};
 pub use plugin::{
-    PLUGIN_CATALOG, PluginCatalogEntry, PluginInfo, catalog_entry, derived_plugin_name,
-    is_valid_plugin_name, is_valid_plugin_url,
+    LatestPluginVersion, PLUGIN_CATALOG, PluginCatalogEntry, PluginInfo, PluginRepo, catalog_entry,
+    compare_dotted_version, derived_plugin_name, effective_plugin_name, github_repo_from_url,
+    is_newer_version, is_valid_plugin_name, is_valid_plugin_url, normalize_version_tag,
+    parse_dotted_version, upstream_plugin_repo,
 };
 pub use port::{MAX_PORT_MAPPINGS, PortMapError, parse_port_mappings, validate_port_mapping};
 pub use redact::{MASK, redact_line};

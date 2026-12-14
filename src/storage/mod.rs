@@ -13,6 +13,7 @@ pub mod instance_settings;
 pub mod jobs;
 pub mod metrics;
 pub mod password_resets;
+pub mod plugin_versions;
 pub mod runs;
 pub mod service_image_config;
 pub mod sessions;

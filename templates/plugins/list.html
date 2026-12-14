@@ -11,7 +11,7 @@
 </p>
 
 <div id="app-panel" class="mt-6"
-     hx-get="/plugins/partials/list"
+     hx-get="{{ partial_url }}"
      hx-trigger="load"
      hx-swap="innerHTML">
   {% include "partials/loading.html" %}

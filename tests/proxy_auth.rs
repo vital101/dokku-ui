@@ -51,6 +51,12 @@ async fn proxy_state(vars: &[(&str, &str)]) -> (AppState, tempfile::TempDir) {
         image_tags: Arc::new(dokku_ui::images::ImageTagStore::disabled(
             dokku_ui::storage::image_tags::SqliteImageTagCache::new(pool.clone()),
         )),
+        plugin_versions: Arc::new(dokku_ui::plugin_versions::PluginVersionStore::disabled(
+            dokku_ui::storage::plugin_versions::SqlitePluginVersionCache::new(pool.clone()),
+        )),
+        plugin_sources: Arc::new(
+            dokku_ui::storage::plugin_versions::SqlitePluginSources::new(pool.clone()),
+        ),
         service_image_config: Arc::new(
             dokku_ui::storage::service_image_config::SqliteServiceImageConfig::new(pool.clone()),
         ),

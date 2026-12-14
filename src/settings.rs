@@ -51,6 +51,9 @@ pub struct Settings {
     /// How long a cached Docker Hub tag list stays fresh; `0` disables remote
     /// image-tag fetching.
     pub image_tags_ttl_secs: u64,
+    /// How long a cached latest-plugin-version lookup stays fresh; `0`
+    /// disables remote fetching (the Plugins page shows no latest versions).
+    pub plugin_versions_ttl_secs: u64,
     /// Maximum lifetime of a viewer-driven live-log tail; `0` disables the
     /// cap (the SSE heartbeat still runs).
     pub log_stream_max_secs: u64,
@@ -185,6 +188,12 @@ impl Settings {
                 .map_err(|_| SettingsError::InvalidImageTagsTtl(raw.clone()))?,
             None => 21_600,
         };
+        let plugin_versions_ttl_secs = match vars.get("PLUGIN_VERSIONS_TTL_SECS") {
+            Some(raw) => raw
+                .parse::<u64>()
+                .map_err(|_| SettingsError::InvalidPluginVersionsTtl(raw.clone()))?,
+            None => 86_400,
+        };
         let metrics_refresh_secs = match vars.get("METRICS_REFRESH_SECS") {
             Some(raw) => raw
                 .parse::<u64>()
@@ -252,6 +261,7 @@ impl Settings {
             proxy_auth_header,
             proxy_auth_default_role,
             image_tags_ttl_secs,
+            plugin_versions_ttl_secs,
             log_stream_max_secs,
             deploy_health_settle_secs,
             deploy_health_interval_secs,
@@ -286,6 +296,8 @@ pub enum SettingsError {
     InvalidProxyAuthRole(String),
     #[error("IMAGE_TAGS_TTL_SECS must be a valid u64, got `{0}`")]
     InvalidImageTagsTtl(String),
+    #[error("PLUGIN_VERSIONS_TTL_SECS must be a valid u64, got `{0}`")]
+    InvalidPluginVersionsTtl(String),
     #[error("METRICS_REFRESH_SECS must be a valid u64, got `{0}`")]
     InvalidMetricsRefresh(String),
     #[error("METRICS_DU_EVERY_SECS must be a valid u64, got `{0}`")]
@@ -352,6 +364,7 @@ mod tests {
         assert_eq!(settings.proxy_auth_default_role, Role::Viewer);
         assert!(!settings.proxy_auth_enabled());
         assert_eq!(settings.image_tags_ttl_secs, 21_600);
+        assert_eq!(settings.plugin_versions_ttl_secs, 86_400);
         assert_eq!(settings.log_stream_max_secs, 3_600);
         assert_eq!(settings.deploy_health_settle_secs, 10);
         assert_eq!(settings.deploy_health_interval_secs, 5);
@@ -402,6 +415,7 @@ mod tests {
             ("PROXY_AUTH_HEADER", "X-Auth-Request-Email"),
             ("PROXY_AUTH_DEFAULT_ROLE", "operator"),
             ("IMAGE_TAGS_TTL_SECS", "900"),
+            ("PLUGIN_VERSIONS_TTL_SECS", "3600"),
             ("METRICS_REFRESH_SECS", "30"),
             ("METRICS_DU_EVERY_SECS", "1800"),
             ("METRICS_TTL_SECS", "86400"),
@@ -443,6 +457,7 @@ mod tests {
         assert_eq!(settings.proxy_auth_default_role, Role::Operator);
         assert!(settings.proxy_auth_enabled());
         assert_eq!(settings.image_tags_ttl_secs, 900);
+        assert_eq!(settings.plugin_versions_ttl_secs, 3600);
         assert_eq!(settings.metrics_refresh_secs, 30);
         assert_eq!(settings.metrics_du_every_secs, 1_800);
         assert_eq!(settings.metrics_ttl_secs, 86_400);
@@ -465,6 +480,10 @@ mod tests {
         let err =
             Settings::from_map(&map(&[("IMAGE_TAGS_TTL_SECS", "soon")])).expect_err("invalid ttl");
         assert!(matches!(err, SettingsError::InvalidImageTagsTtl(_)));
+
+        let err = Settings::from_map(&map(&[("PLUGIN_VERSIONS_TTL_SECS", "soon")]))
+            .expect_err("invalid plugin ttl");
+        assert!(matches!(err, SettingsError::InvalidPluginVersionsTtl(_)));
     }
 
     #[test]

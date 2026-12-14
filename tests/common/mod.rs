@@ -13,13 +13,15 @@ use actix_web::test;
 use dokku_ui::auth::password::hash_password;
 use dokku_ui::auth::rbac::Role;
 use dokku_ui::dokku::{CapabilitiesStore, DokkuClient, FakeResolver, MockClient, SnapshotStore};
-use dokku_ui::domain::Password;
+use dokku_ui::domain::{LatestPluginVersion, Password, PluginRepo};
 use dokku_ui::images::{ImageTagError, ImageTagSource, ImageTagStore};
+use dokku_ui::plugin_versions::{PluginVersionError, PluginVersionSource, PluginVersionStore};
 use dokku_ui::settings::Settings;
 use dokku_ui::storage;
 use dokku_ui::storage::deploy_sources::SqliteDeploySources;
 use dokku_ui::storage::image_tags::SqliteImageTagCache;
 use dokku_ui::storage::jobs::SqliteJobsRepo;
+use dokku_ui::storage::plugin_versions::{SqlitePluginSources, SqlitePluginVersionCache};
 use dokku_ui::storage::runs::SqliteRunsRepo;
 use dokku_ui::storage::service_image_config::SqliteServiceImageConfig;
 use dokku_ui::storage::users::{SqliteUsersRepo, UsersRepo};
@@ -50,6 +52,44 @@ fn disabled_image_tags(pool: &sqlx::SqlitePool) -> Arc<ImageTagStore> {
     Arc::new(ImageTagStore::disabled(SqliteImageTagCache::new(
         pool.clone(),
     )))
+}
+
+fn disabled_plugin_versions(pool: &sqlx::SqlitePool) -> Arc<PluginVersionStore> {
+    Arc::new(PluginVersionStore::disabled(SqlitePluginVersionCache::new(
+        pool.clone(),
+    )))
+}
+
+/// A source returning canned latest versions keyed by lowercase `owner/repo`;
+/// repos absent from the map resolve to a definitive "unknown".
+pub struct StaticPluginVersions(pub HashMap<String, LatestPluginVersion>);
+
+#[async_trait::async_trait]
+impl PluginVersionSource for StaticPluginVersions {
+    async fn fetch(
+        &self,
+        repo: &PluginRepo,
+    ) -> Result<Option<LatestPluginVersion>, PluginVersionError> {
+        Ok(self.0.get(&repo.key()).cloned())
+    }
+}
+
+/// Replaces a test state's plugin-version store with one returning
+/// `versions` (keyed by lowercase `owner/repo`).
+pub fn set_plugin_versions(state: &mut AppState, versions: HashMap<String, LatestPluginVersion>) {
+    state.plugin_versions = Arc::new(PluginVersionStore::new(
+        Arc::new(StaticPluginVersions(versions)),
+        SqlitePluginVersionCache::new(state.db.clone()),
+        3600,
+    ));
+}
+
+/// Convenience constructor for a canned latest version in tests.
+pub fn latest_version(version: &str, changelog_url: &str) -> LatestPluginVersion {
+    LatestPluginVersion {
+        version: version.to_owned(),
+        changelog_url: changelog_url.to_owned(),
+    }
 }
 
 /// Replaces a test state's image-tag store with one returning `tags`.
@@ -116,6 +156,8 @@ pub async fn test_state_with_settings_and_shared_client(
             deploy_sources: Arc::new(SqliteDeploySources::new(pool.clone())),
             capabilities: Arc::new(CapabilitiesStore::new(dokku.clone(), pool.clone())),
             image_tags: disabled_image_tags(&pool),
+            plugin_versions: disabled_plugin_versions(&pool),
+            plugin_sources: Arc::new(SqlitePluginSources::new(pool.clone())),
             service_image_config: Arc::new(SqliteServiceImageConfig::new(pool.clone())),
             db: pool,
             settings,
@@ -176,6 +218,8 @@ pub async fn states_over_shared_db(
             deploy_sources: Arc::new(SqliteDeploySources::new(pool.clone())),
             capabilities: Arc::new(CapabilitiesStore::new(client.clone(), pool.clone())),
             image_tags: disabled_image_tags(&pool),
+            plugin_versions: disabled_plugin_versions(&pool),
+            plugin_sources: Arc::new(SqlitePluginSources::new(pool.clone())),
             service_image_config: Arc::new(SqliteServiceImageConfig::new(pool.clone())),
             db: pool.clone(),
             settings: settings.clone(),
