@@ -1,0 +1,58 @@
+# cargo-deny policy for dokku-ui.
+# Scope note (2026-12-14): this is the initial policy. `licenses` is
+# deny-enforced from day one; `advisories` denies known-vulnerable crates
+# (RustSec) but only warns on unmaintained/yanked crates until the first
+# upstream-clean baseline is confirmed in CI. Tighten as the tree allows.
+#
+# Run locally:  cargo deny check licenses advisories bans sources
+# (CI runs this on every PR that touches Cargo.lock / deny.toml, plus a
+# weekly scheduled run — see .github/workflows/audit.yml.)
+
+[advisories]
+version = 2
+# unmaintained = "warn"  -- default; revisit after first green baseline.
+yanked = "warn"
+vulnerability = "deny"
+# Ignore advisories only with a recorded reason + review date.
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Zlib",
+  "Unlicense",
+  "CC0-1.0",
+  "BSL-1.0",
+  "MPL-2.0",
+]
+# Record per-crate exceptions here with a reason if a future dependency
+# needs a license outside the allow-list above.
+exceptions = []
+
+[bans]
+version = 2
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+# Keep the graph small for a security-sensitive network service: prefer
+# the smallest feature set that works.
+features = []
+
+[sources]
+version = 2
+unknown-registry = "deny"
+unknown-git = "warn"
+allow-git = [
+  # Empty for now: every crate must come from crates.io. Add a git source
+  # here only with a reviewed reason.
+]
