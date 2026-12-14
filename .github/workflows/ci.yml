@@ -122,6 +122,10 @@ jobs:
       - name: Boot image with throwaway data dir
         run: |
           mkdir -p /tmp/dokku-ui-data/ssh
+          # The image runs as uid 1000 (dokku-ui); the bind-mounted dir is
+          # runner-owned, so it must be writable or SQLite cannot open its
+          # file ("unable to open database file"). Throwaway CI dir only.
+          chmod 777 /tmp/dokku-ui-data /tmp/dokku-ui-data/ssh
           docker run -d --name dokku-ui \
             -p 8080:8080 \
             -v /tmp/dokku-ui-data:/app/data \

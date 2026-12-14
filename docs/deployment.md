@@ -51,6 +51,7 @@ all paths must be set explicitly):
 
 ```sh
 mkdir -p ./data/ssh
+chmod 777 ./data ./data/ssh   # image runs as uid 1000; SQLite must open its file here
 ssh-keygen -t ed25519 -f ./data/ssh/id_ed25519 -N ''
 # authorize ./data/ssh/id_ed25519.pub for the dokku user on the host
 docker run -d --name dokku-ui -p 8080:8080 \
