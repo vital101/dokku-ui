@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  # Reused as the gate by release.yml so a tag can never ship past CI.
+  workflow_call:
+
+# Least privilege: CI only reads the repo (the release workflow gets its own,
+# narrower write grant for GHCR).
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep in lock-step with ARG TAILWIND_VERSION in Dockerfile.dev / Dockerfile.
+  TAILWIND_VERSION: v4.3.3
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+
+  msrv:
+    name: MSRV 1.94 check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Cargo.toml declares rust-version = "1.94" (edition 2024). Catch MSRV
+      # regressions here even though dev/CI otherwise float on stable.
+      # (Raised from 1.85 at launch: sqlx 0.9 in the committed lock already
+      # required 1.94, so 1.85 was no longer a true MSRV.)
+      - uses: dtolnay/rust-toolchain@1.94
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv-1.94
+      - run: cargo check --all-targets
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build CSS (several tests request /static/css/app.css)
+        run: |
+          curl -fsSL -o tailwindcss "https://github.com/tailwindlabs/tailwindcss/releases/download/${TAILWIND_VERSION}/tailwindcss-linux-x64"
+          chmod +x tailwindcss
+          ./tailwindcss -i assets/input.css -o static/css/app.css --minify
+      # Includes tests/russh_integration.rs (fake SSH server) and
+      # tests/horizontal.rs (multi-container). tests/dokku_smoke.rs stays
+      # #[ignore]d: it needs a live host and is a maintainer-only step.
+      - run: cargo test
+
+  coverage:
+    name: coverage (≥90% lines, hard gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage
+      - name: Build CSS (several tests request /static/css/app.css)
+        run: |
+          curl -fsSL -o tailwindcss "https://github.com/tailwindlabs/tailwindcss/releases/download/${TAILWIND_VERSION}/tailwindcss-linux-x64"
+          chmod +x tailwindcss
+          ./tailwindcss -i assets/input.css -o static/css/app.css --minify
+      - name: Run tests under llvm-cov with the 90% line gate
+        run: >-
+          cargo llvm-cov --fail-under-lines 90
+          --ignore-filename-regex 'src/main\.rs|src/dokku/russh_client\.rs'
+          --lcov --output-path coverage.lcov
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-lcov
+          path: coverage.lcov
+          if-no-files-found: ignore
+
+  docker:
+    name: docker smoke (build + /healthz)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image
+        run: docker build -t dokku-ui:ci .
+      - name: Boot image with throwaway data dir
+        run: |
+          mkdir -p /tmp/dokku-ui-data/ssh
+          # The image runs as uid 1000 (dokku-ui); the bind-mounted dir is
+          # runner-owned, so it must be writable or SQLite cannot open its
+          # file ("unable to open database file"). Throwaway CI dir only.
+          chmod 777 /tmp/dokku-ui-data /tmp/dokku-ui-data/ssh
+          docker run -d --name dokku-ui \
+            -p 8080:8080 \
+            -v /tmp/dokku-ui-data:/app/data \
+            -e DATABASE_URL=sqlite:///app/data/dokku-ui.db \
+            -e SECRET_KEY=ci-smoke-secret-key-do-not-use-in-prod-0123456789 \
+            -e DOKKU_HOST=127.0.0.1 \
+            -e DOKKU_SSH_KEY_PATH=/app/data/ssh/id_ed25519 \
+            -e DOKKU_SSH_HOST_KEYS_PATH=/app/data/ssh/known_hosts \
+            dokku-ui:ci
+      - name: Wait for /healthz
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz; then
+              echo "healthy on attempt ${attempt}"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "--- container logs ---"
+          docker logs dokku-ui || true
+          exit 1
+      - name: Show logs on failure
+        if: failure()
+        run: docker logs dokku-ui || true
+      - name: Tear down
+        if: always()
+        run: docker rm -f dokku-ui || true

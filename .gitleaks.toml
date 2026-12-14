@@ -1,0 +1,30 @@
+# Gitleaks config for dokku-ui CI (.github/workflows/security.yml).
+#
+# Extends the default ruleset with a scoped allowlist for known,
+# documented false positives in test fixtures:
+#   - tests/russh_integration.rs embeds two throwaway ed25519 keys for an
+#     in-process fake SSH server. They authenticate nothing.
+#   - tests/fixtures/redis_info_2x_candid.json is a golden Dokku fixture
+#     whose DSN is already redacted to XXXXXX; the generic-api-key rule
+#     matches its shape.
+#   - src/settings.rs contains the compiled-in *development* SECRET_KEY
+#     default (public on purpose, loudly documented as never-for-prod in
+#     README/docs/SECURITY) and a fake test-input secret in its unit
+#     tests. The regexes below match exactly those two strings — any
+#     other secret assigned there still fails the scan.
+
+title = "dokku-ui gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known test fixtures and the documented dev SECRET_KEY default"
+paths = [
+  '''tests/russh_integration\.rs''',
+  '''tests/fixtures/redis_info_2x_candid\.json''',
+]
+regexes = [
+  '''dev-secret-key-change-me-0123456789abcdef''',
+  '''a-very-long-prod-secret-key-0123456789''',
+]

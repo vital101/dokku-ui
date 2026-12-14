@@ -512,30 +512,34 @@ async fn resolve_confirm(
     req: &HttpRequest,
     name: &str,
     action_raw: &str,
-) -> Result<ConfirmAction, HttpResponse> {
+) -> Result<ConfirmAction, Box<HttpResponse>> {
     let reject_response = |message: &str| match reject(session, req, name, message) {
         Ok(resp) => resp,
         Err(err) => err.error_response(),
     };
     let Some(action) = ConfirmAction::parse(action_raw) else {
-        return Err(reject_response("Unknown action."));
+        return Err(Box::new(reject_response("Unknown action.")));
     };
     let user = current_user(state, session)
         .await
-        .map_err(|err| err.error_response())?;
+        .map_err(|err| Box::new(err.error_response()))?;
     if !user.role.can_manage_apps() {
-        return Err(reject_response("Your role does not allow this action."));
+        return Err(Box::new(reject_response(
+            "Your role does not allow this action.",
+        )));
     }
     if let Err(err) = AppName::try_from(name.to_owned()) {
-        return Err(reject_response(&format!("Invalid app name: {err}")));
+        return Err(Box::new(reject_response(&format!(
+            "Invalid app name: {err}"
+        ))));
     }
     if state.snapshot.resolve_app(name).await.is_err() {
-        return Err(reject_response("App not found."));
+        return Err(Box::new(reject_response("App not found.")));
     }
     if letsencrypt_support(state).await != Support::Supported {
-        return Err(reject_response(
+        return Err(Box::new(reject_response(
             "The letsencrypt plugin is not available on this host.",
-        ));
+        )));
     }
     Ok(action)
 }
@@ -550,7 +554,7 @@ pub async fn confirm_modal(
     let (name, action_raw) = path.into_inner();
     let action = match resolve_confirm(&state, &session, &req, &name, &action_raw).await {
         Ok(action) => action,
-        Err(resp) => return Ok(resp),
+        Err(resp) => return Ok(*resp),
     };
     let csrf_token = ensure_csrf(&session).await?;
     render(&TlsConfirmModal {
@@ -572,7 +576,7 @@ pub async fn confirm_page(
     let (name, action_raw) = path.into_inner();
     let action = match resolve_confirm(&state, &session, &req, &name, &action_raw).await {
         Ok(action) => action,
-        Err(resp) => return Ok(resp),
+        Err(resp) => return Ok(*resp),
     };
     let user = current_user(&state, &session).await?;
     let csrf_token = ensure_csrf(&session).await?;

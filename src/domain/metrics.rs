@@ -412,10 +412,11 @@ fn build_chart(
     let mut current: Vec<(f64, f64)> = Vec::new();
     let mut previous_ts: Option<i64> = None;
     for point in points {
-        if let Some(previous) = previous_ts {
-            if point.ts_ms.saturating_sub(previous) > gap_ms && !current.is_empty() {
-                segments.push(std::mem::take(&mut current));
-            }
+        if let Some(previous) = previous_ts
+            && point.ts_ms.saturating_sub(previous) > gap_ms
+            && !current.is_empty()
+        {
+            segments.push(std::mem::take(&mut current));
         }
         current.push(map_point(point));
         previous_ts = Some(point.ts_ms);

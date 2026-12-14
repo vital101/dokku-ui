@@ -227,7 +227,7 @@ pub async fn remove_confirm(
     let raw = form.0.domain.trim().to_owned();
     let (_app, domains) = match resolve_confirm(&state, &session, &req, &name, &raw).await {
         Ok(resolved) => resolved,
-        Err(resp) => return Ok(resp),
+        Err(resp) => return Ok(*resp),
     };
     if !is_htmx(&req) {
         // No-JS forms post straight to the action endpoint; a confirm POST
@@ -257,7 +257,7 @@ pub async fn set_confirm(
     let raw = form.0.domains.trim().to_owned();
     let (app, domains) = match resolve_confirm(&state, &session, &req, &name, &raw).await {
         Ok(resolved) => resolved,
-        Err(resp) => return Ok(resp),
+        Err(resp) => return Ok(*resp),
     };
     if !is_htmx(&req) {
         return Ok(see_other(&format!("/apps/{name}/domains")));
@@ -323,52 +323,52 @@ async fn resolve_confirm(
     req: &HttpRequest,
     name: &str,
     raw: &str,
-) -> Result<(AppName, Vec<DomainName>), HttpResponse> {
+) -> Result<(AppName, Vec<DomainName>), Box<HttpResponse>> {
     if let Err(err) = AppName::try_from(name.to_owned()) {
-        return Err(reject_confirm(
+        return Err(Box::new(reject_confirm(
             session,
             req,
             name,
             &format!("Invalid app name: {err}"),
-        ));
+        )));
     }
     let user = match current_user(state, session).await {
         Ok(user) => user,
-        Err(err) => return Err(err.error_response()),
+        Err(err) => return Err(Box::new(err.error_response())),
     };
     if !user.role.can_manage_apps() {
-        return Err(reject_confirm(
+        return Err(Box::new(reject_confirm(
             session,
             req,
             name,
             "Your role does not allow managing app domains.",
-        ));
+        )));
     }
     let (_snapshot, app) = match state.snapshot.resolve_app(name).await {
         Ok(resolved) => resolved,
         Err(_) => {
-            return Err(reject_confirm(
+            return Err(Box::new(reject_confirm(
                 session,
                 req,
                 name,
                 &format!("App '{name}' was not found — it may have been deleted."),
-            ));
+            )));
         }
     };
     match parse_domain_list(raw) {
         Ok(domains) if !domains.is_empty() => Ok((app, domains)),
-        Ok(_) => Err(reject_confirm(
+        Ok(_) => Err(Box::new(reject_confirm(
             session,
             req,
             name,
             "Enter at least one domain.",
-        )),
-        Err(err) => Err(reject_confirm(
+        ))),
+        Err(err) => Err(Box::new(reject_confirm(
             session,
             req,
             name,
             &format!("Invalid domain: {err}"),
-        )),
+        ))),
     }
 }
 

@@ -554,10 +554,10 @@ fn mount_flags(value: &str) -> Vec<String> {
     let mut specs = Vec::new();
     let mut words = value.split_whitespace();
     while let Some(word) = words.next() {
-        if word == "-v" {
-            if let Some(spec) = words.next() {
-                specs.push(spec.to_owned());
-            }
+        if word == "-v"
+            && let Some(spec) = words.next()
+        {
+            specs.push(spec.to_owned());
         }
     }
     specs

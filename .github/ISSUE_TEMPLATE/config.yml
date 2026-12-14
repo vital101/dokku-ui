@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability?
+    url: https://github.com/vital101/dokku-ui/blob/main/SECURITY.md
+    about: "Do NOT open a public issue for vulnerabilities — see the security policy."
+  - name: Questions / support
+    url: https://github.com/vital101/dokku-ui/discussions
+    about: "Usage questions are welcome in Discussions."

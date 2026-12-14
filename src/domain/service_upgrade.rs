@@ -79,10 +79,10 @@ impl ServiceUpgradeOptions {
     /// Re-checks values rehydrated from persisted job payloads.
     pub fn validate(&self) -> Result<(), ServiceUpgradeOptionsError> {
         self.base.validate()?;
-        if let Some(shm) = &self.shm_size {
-            if !is_valid_shm_size(shm) {
-                return Err(ServiceUpgradeOptionsError::InvalidShmSize);
-            }
+        if let Some(shm) = &self.shm_size
+            && !is_valid_shm_size(shm)
+        {
+            return Err(ServiceUpgradeOptionsError::InvalidShmSize);
         }
         for network in [
             &self.initial_network,

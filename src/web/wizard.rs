@@ -68,7 +68,7 @@ fn clear_draft(session: &Session) {
 async fn step_preamble(
     state: &AppState,
     session: &Session,
-) -> Result<(User, AppWizardDraft, String), Either<HttpResponse, AppError>> {
+) -> Result<(User, AppWizardDraft, String), Either<Box<HttpResponse>, AppError>> {
     let user = current_user(state, session).await.map_err(Either::Right)?;
     if !user.role.can_manage_apps() {
         set_flash(
@@ -76,7 +76,7 @@ async fn step_preamble(
             FlashLevel::Error,
             "Your role does not allow creating apps.",
         );
-        return Err(Either::Left(see_other("/")));
+        return Err(Either::Left(Box::new(see_other("/"))));
     }
     let draft = load_draft(session).map_err(Either::Right)?;
     let csrf_token = ensure_csrf(session).await.map_err(Either::Right)?;
@@ -105,7 +105,7 @@ pub async fn name_step(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     let flash = take_flash(&session);
@@ -128,7 +128,7 @@ pub async fn save_name(
 ) -> Result<HttpResponse, AppError> {
     let (user, mut draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
 
@@ -206,7 +206,7 @@ pub async fn build_step(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -234,7 +234,7 @@ pub async fn save_build(
 ) -> Result<HttpResponse, AppError> {
     let (user, mut draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -557,7 +557,7 @@ pub async fn services_step(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -579,7 +579,7 @@ pub async fn attach_service(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -612,7 +612,7 @@ pub async fn create_service(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -646,7 +646,7 @@ pub async fn remove_service(
 ) -> Result<HttpResponse, AppError> {
     let (_user, mut draft, _csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -875,7 +875,7 @@ pub async fn volumes_step(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -897,7 +897,7 @@ pub async fn create_volume(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -933,7 +933,7 @@ pub async fn attach_volume_entry(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -969,7 +969,7 @@ pub async fn attach_volume_path(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -1006,7 +1006,7 @@ pub async fn remove_volume(
 ) -> Result<HttpResponse, AppError> {
     let (_user, mut draft, _csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     if draft.name.is_none() {
@@ -1113,7 +1113,7 @@ pub async fn review(
 ) -> Result<HttpResponse, AppError> {
     let (user, draft, csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
     let Some(name) = draft.name.clone() else {
@@ -1158,7 +1158,7 @@ pub async fn execute(
 ) -> Result<HttpResponse, AppError> {
     let (_user, draft, _csrf_token) = match step_preamble(&state, &session).await {
         Ok(preamble) => preamble,
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     };
 
@@ -1252,7 +1252,7 @@ pub async fn reset(
 ) -> Result<HttpResponse, AppError> {
     match step_preamble(&state, &session).await {
         Ok((_user, _draft, _csrf_token)) => {}
-        Err(Either::Left(response)) => return Ok(response),
+        Err(Either::Left(response)) => return Ok(*response),
         Err(Either::Right(err)) => return Err(err),
     }
     clear_draft(&session);

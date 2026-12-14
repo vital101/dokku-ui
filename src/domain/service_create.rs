@@ -48,10 +48,10 @@ impl ServiceCreateOptions {
 
     /// Re-checks values rehydrated from persisted job payloads.
     pub fn validate(&self) -> Result<(), ServiceCreateOptionsError> {
-        if let Some(image) = &self.image {
-            if !is_valid_image_ref(image) {
-                return Err(ServiceCreateOptionsError::InvalidImage);
-            }
+        if let Some(image) = &self.image
+            && !is_valid_image_ref(image)
+        {
+            return Err(ServiceCreateOptionsError::InvalidImage);
         }
         if let Some(version) = &self.image_version {
             let valid = !version.is_empty()

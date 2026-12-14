@@ -1,0 +1,45 @@
+name: Bug report
+description: Report a bug in Dokku UI
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## ⚠️ Before you paste anything
+        Never include DSNs/connection strings, passwords, unmasked config
+        values, webhook secrets, private keys (`id_ed25519`), `SECRET_KEY`,
+        or full `known_hosts`/database contents. Redact to `XXXXXX`.
+        Screenshots: crop or blur personal emails and your real hostnames.
+  - type: input
+    id: version
+    attributes:
+      label: Dokku UI version
+      placeholder: e.g. v0.1.0 (or git SHA / ghcr.io/vital101/dokku-ui tag)
+    validations:
+      required: true
+  - type: input
+    id: dokku
+    attributes:
+      label: Dokku & plugin versions
+      description: "`dokku version` and the relevant rows of `dokku plugin:list` (plugin names/versions only, no secrets)."
+      placeholder: "dokku 0.38.4; redis 1.42.1 (or datastore 2.7.0)…"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Steps to reproduce, expected vs actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (redacted)
+      description: Run-log lines from the Activity/run pages or `RUST_LOG` output. Redact credentials.
+      render: text
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?

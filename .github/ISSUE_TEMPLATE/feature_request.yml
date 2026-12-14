@@ -1,0 +1,35 @@
+name: Feature request
+description: Suggest a feature or a Dokku capability to surface
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: What are you trying to do today that Dokku UI makes hard or impossible?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should the UI do? Which tab/screen?
+    validations:
+      required: true
+  - type: textarea
+    id: dokku-command
+    attributes:
+      label: Dokku command(s), if known
+      description: "Exact argv you would run via SSH, plus the Dokku/plugin version you verified it against (e.g. `dokku ports:report <app>` on 0.38.4). If unknown, say so."
+      placeholder: "dokku <command> <args> — verified on dokku 0.38.4 / plugin x.y.z"
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: parity
+    attributes:
+      label: Dokku Pro parity
+      options:
+        - label: This matches a Dokku Pro capability (see GAPS.md)

@@ -48,14 +48,13 @@ fn split_tag(tag: &str) -> Option<(&str, Option<&str>, usize)> {
         Some((base, suffix)) => (base, Some(suffix)),
         None => (tag, None),
     };
-    if let Some(suffix) = suffix {
-        if suffix.is_empty()
+    if let Some(suffix) = suffix
+        && (suffix.is_empty()
             || !suffix
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
-        {
-            return None;
-        }
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')))
+    {
+        return None;
     }
     let parts: Vec<&str> = base.split('.').collect();
     if !(2..=3).contains(&parts.len()) || !parts.iter().all(|part| part.parse::<u64>().is_ok()) {
@@ -134,15 +133,15 @@ pub fn select_tags(raw: &[String], current: Option<&str>, cap: usize) -> Vec<Str
         .take(cap)
         .collect();
 
-    if let Some(current) = current {
-        if !current.is_empty() {
-            if let Some(position) = tags.iter().position(|tag| tag == current) {
-                tags.remove(position);
-            } else {
-                tags.truncate(cap.saturating_sub(1));
-            }
-            tags.insert(0, current.to_owned());
+    if let Some(current) = current
+        && !current.is_empty()
+    {
+        if let Some(position) = tags.iter().position(|tag| tag == current) {
+            tags.remove(position);
+        } else {
+            tags.truncate(cap.saturating_sub(1));
         }
+        tags.insert(0, current.to_owned());
     }
     tags
 }

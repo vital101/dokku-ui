@@ -412,22 +412,20 @@ impl SnapshotStore {
                         .await
                         .ok()
                         .and_then(|output| parse_apps_report(&output.stdout, name));
-                    if details {
-                        if let Some(info) = info.as_mut() {
-                            let plugins = fetch_service_plugins(self.client.as_ref()).await;
-                            let details = fetch_one_details(
-                                self.client.as_ref(),
-                                self.dns.as_ref(),
-                                &app,
-                                plugins.as_deref(),
-                            )
-                            .await;
-                            info.image_status = details.image_status;
-                            info.last_build = details.last_build;
-                            info.links = details.links;
-                            info.domains = details.domains;
-                            info.dns_record_exists = details.dns_record_exists;
-                        }
+                    if details && let Some(info) = info.as_mut() {
+                        let plugins = fetch_service_plugins(self.client.as_ref()).await;
+                        let details = fetch_one_details(
+                            self.client.as_ref(),
+                            self.dns.as_ref(),
+                            &app,
+                            plugins.as_deref(),
+                        )
+                        .await;
+                        info.image_status = details.image_status;
+                        info.last_build = details.last_build;
+                        info.links = details.links;
+                        info.domains = details.domains;
+                        info.dns_record_exists = details.dns_record_exists;
                     }
                     (ps, info)
                 }

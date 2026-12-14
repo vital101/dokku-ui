@@ -602,12 +602,12 @@ impl JobSpec {
                     Some(value) if value.is_empty() => None,
                     Some(value) => Some(value.clone()),
                 };
-                if let Some(value) = &value {
-                    if !is_valid_builder_value(property, value) {
-                        return Err(JobSpecError::Invalid(format!(
-                            "invalid builder value `{value}`"
-                        )));
-                    }
+                if let Some(value) = &value
+                    && !is_valid_builder_value(property, value)
+                {
+                    return Err(JobSpecError::Invalid(format!(
+                        "invalid builder value `{value}`"
+                    )));
                 }
                 Ok(vec![DokkuCommand::BuilderSet {
                     app,
@@ -622,12 +622,12 @@ impl JobSpec {
                     Some(value) if value.is_empty() => None,
                     Some(value) => Some(value.clone()),
                 };
-                if let Some(value) = &value {
-                    if !crate::domain::scheduler::is_valid_scheduler(value) {
-                        return Err(JobSpecError::Invalid(format!(
-                            "invalid scheduler `{value}`"
-                        )));
-                    }
+                if let Some(value) = &value
+                    && !crate::domain::scheduler::is_valid_scheduler(value)
+                {
+                    return Err(JobSpecError::Invalid(format!(
+                        "invalid scheduler `{value}`"
+                    )));
                 }
                 Ok(vec![DokkuCommand::SchedulerSet { app, value }])
             }

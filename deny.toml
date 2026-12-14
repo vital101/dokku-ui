@@ -1,0 +1,91 @@
+# cargo-deny policy for dokku-ui.
+# First-run baseline (2026-12-14, cargo-deny 0.22.3 against the then-current
+# RustSec DB, after aligning MSRV to 1.94 — sqlx 0.9 already required it,
+# verified: the previous lock fails `cargo +1.85 check` — and a
+# semver-compatible `cargo update`):
+#   - licenses / bans / sources: clean, hard deny.
+#   - advisories: deny-by-default (vulnerability advisories are always
+#     errors in cargo-deny >= 0.19). The update fixed every advisory
+#     except the five in `ignore` below, which are reviewed, expiring
+#     exceptions tied to pinned lines (russh 0.63, actix-http 3.x/h2 0.3,
+#     cookie 0.16). `unused-ignored-advisory = "deny"` makes a stale
+#     exception fail CI, and every exception carries an expiry after
+#     which cargo-deny fails the check — re-review or fix, never silently
+#     extend.
+#
+# Run locally:  cargo deny check licenses advisories bans sources
+# (CI runs this on every PR that touches Cargo.lock / deny.toml, plus a
+# weekly scheduled run — see .github/workflows/audit.yml.)
+
+[advisories]
+version = 2
+# cargo-deny >= 0.19 schema: vulnerability/unsound advisories are always
+# errors (the old `vulnerability = "deny"` key was removed). Unmaintained
+# advisories fail only for direct workspace dependencies by default.
+unmaintained = "workspace"
+yanked = "warn"
+unused-ignored-advisory = "deny"
+# Reviewed exceptions (see header). All expire 2027-06-30: re-review or fix
+# by then — cargo-deny will fail this check after expiry. (Nine further
+# advisories — the actix-http cluster, time, libsqlite3-sys — were fixed
+# by the 2026-12-14 lockfile update + MSRV alignment and are NOT ignored.)
+ignore = [
+  # rsa 0.10.0-rc.18 via russh 0.63 (pinned per AGENTS.md): patched rsa is
+  # not selectable without a russh upgrade.
+  { id = "RUSTSEC-2023-0071", reason = "rsa rc via pinned russh 0.63; revisit with russh upgrade", expiry = "2027-06-30" },
+  # h2 0.3.27 via actix-http 3.x: no patched h2 is selectable on this line.
+  { id = "RUSTSEC-2026-0258", reason = "h2 0.3 via actix-http 3; no patched release selectable", expiry = "2027-06-30" },
+  # actix-files Windows short-name disclosure: production is Linux-only
+  # (Docker image); Windows is dev-only.
+  { id = "RUSTSEC-2026-0443", reason = "Windows-only; production runtime is Linux containers", expiry = "2027-06-30" },
+  # russh agent-server advisory: dokku-ui uses russh strictly as a client
+  # and never serves ssh-agent confirmations.
+  { id = "RUSTSEC-2026-0495", reason = "russh used as client only; agent server never run", expiry = "2027-06-30" },
+  # cookie 0.16.2 (via actix-session; 0.18.4 is also in tree): private-nonce
+  # reuse needs fork() after key init; the app never forks (containers are
+  # fresh execs, workers are threads). Dropping 0.16 needs actix-session
+  # upgrade off the 0.16 cookie line.
+  { id = "RUSTSEC-2026-0594", reason = "cookie 0.16 via actix-session + requires fork(); app never forks", expiry = "2027-06-30" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Zlib",
+  "Unlicense",
+  "CC0-1.0",
+  "BSL-1.0",
+  "MPL-2.0",
+  # webpki-roots (Mozilla root store data, via rustls/webpki) — permissive
+  # data license; the only CDLA crate in the tree, verified 2026-12-14.
+  "CDLA-Permissive-2.0",
+]
+# Record per-crate exceptions here with a reason if a future dependency
+# needs a license outside the allow-list above.
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+# Keep the graph small for a security-sensitive network service: prefer
+# the smallest feature set that works.
+features = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "warn"
+allow-git = [
+  # Empty for now: every crate must come from crates.io. Add a git source
+  # here only with a reviewed reason.
+]

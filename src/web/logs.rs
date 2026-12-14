@@ -64,19 +64,19 @@ pub async fn log_stream(
 
     // Capability-gate each source independently: an unsupported family sends
     // an explanatory SSE error instead of a failed SSH attempt.
-    if query.tail != 0 {
-        if let Some(caps) = state.capabilities.current().await {
-            let support = caps.supports_family(source);
-            if support != crate::domain::capabilities::Support::Supported {
-                let message = support.label();
-                let event = Bytes::from(format!("event: error\ndata: {message}\n\n"));
-                let chunk: Result<Bytes, std::io::Error> = Ok(event);
-                return Ok(HttpResponse::Ok()
-                    .content_type("text/event-stream")
-                    .insert_header(("Cache-Control", "no-store"))
-                    .insert_header(("X-Accel-Buffering", "no"))
-                    .streaming(futures_util::stream::iter(vec![chunk])));
-            }
+    if query.tail != 0
+        && let Some(caps) = state.capabilities.current().await
+    {
+        let support = caps.supports_family(source);
+        if support != crate::domain::capabilities::Support::Supported {
+            let message = support.label();
+            let event = Bytes::from(format!("event: error\ndata: {message}\n\n"));
+            let chunk: Result<Bytes, std::io::Error> = Ok(event);
+            return Ok(HttpResponse::Ok()
+                .content_type("text/event-stream")
+                .insert_header(("Cache-Control", "no-store"))
+                .insert_header(("X-Accel-Buffering", "no"))
+                .streaming(futures_util::stream::iter(vec![chunk])));
         }
     }
 

@@ -35,10 +35,11 @@ async fn wait_until_healthy(port: u16) {
             let request = b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
             if stream.write_all(request).await.is_ok() {
                 let mut buf = [0; 1024];
-                if let Ok(n) = stream.read(&mut buf).await {
-                    if n > 0 && String::from_utf8_lossy(&buf[..n]).contains("200 OK") {
-                        return;
-                    }
+                if let Ok(n) = stream.read(&mut buf).await
+                    && n > 0
+                    && String::from_utf8_lossy(&buf[..n]).contains("200 OK")
+                {
+                    return;
                 }
             }
         }

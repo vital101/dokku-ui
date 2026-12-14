@@ -75,10 +75,10 @@ async fn enqueue(state: &AppState, max_attempts: usize) -> (String, String) {
 /// Polls the run until it has an outcome, returning it.
 async fn wait_for_outcome(state: &AppState, run_id: &str) -> RunOutcome {
     for _ in 0..1500 {
-        if let Some(row) = state.action_runs.get(run_id).await.expect("run") {
-            if let Some(outcome) = row.outcome {
-                return outcome;
-            }
+        if let Some(row) = state.action_runs.get(run_id).await.expect("run")
+            && let Some(outcome) = row.outcome
+        {
+            return outcome;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
