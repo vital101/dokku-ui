@@ -1,0 +1,203 @@
+name: Release
+
+# Tag-driven releases (see docs/releasing.md). Pushing an annotated vX.Y.Z
+# tag: re-runs the full CI gate, builds linux/amd64 + linux/arm64 natively,
+# merges one manifest to GHCR with provenance/SBOM attestations, and cuts a
+# GitHub Release from CHANGELOG.md. workflow_dispatch runs a dry build
+# (builds both arches, pushes nothing) so the first real tag is never the
+# first time this workflow runs.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: build both architectures but push nothing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The tag must match the single version source of truth (Cargo.toml).
+  guard:
+    name: tag matches Cargo.toml version
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assert tag == Cargo.toml version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_version="$(grep -E '^version\s*=' Cargo.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "tag=${tag} cargo=${cargo_version}"
+          test -n "$cargo_version"
+          test "$tag" = "$cargo_version"
+
+  # Full CI gate (fmt/clippy/MSRV/test/coverage/docker) via the reusable
+  # workflow — a tag cannot ship past a red gate.
+  verify:
+    name: CI gate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build:
+    name: build (${{ matrix.arch }})
+    needs: [guard, verify]
+    # guard is skipped on workflow_dispatch; `needs` with a skipped job
+    # would skip this job too, so allow it when the event is a dispatch.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.guard.result == 'success') && needs.verify.result == 'success' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and (usually) push per-arch image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          push: ${{ github.event_name == 'push' || !inputs.dry_run }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=release-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.arch }}
+          tags: ghcr.io/${{ github.repository }}:build-${{ matrix.arch }}-${{ github.sha }}
+      - name: Export digest
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          echo "${digest#sha256:}" > "/tmp/digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: merge manifest + attest
+    needs: build
+    if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.merge.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          flavor: |
+            latest=false
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+      - name: Create and push multi-arch manifest
+        id: merge
+        run: |
+          args=()
+          while IFS= read -r tag; do
+            args+=(-t "$tag")
+          done <<< "${{ steps.meta.outputs.tags }}"
+          refs=()
+          for d in /tmp/digests/*; do
+            refs+=("ghcr.io/${{ github.repository }}@${d##*/}")
+          done
+          echo "creating manifest from: ${refs[*]}"
+          docker buildx imagetools create "${args[@]}" "${refs[@]}"
+          primary="$(echo "${{ steps.meta.outputs.tags }}" | head -n1)"
+          echo "digest=$(docker buildx imagetools inspect "$primary" --format '{{json .Manifest.Digest}}' | tr -d '"')" >> "$GITHUB_OUTPUT"
+      - name: Attest provenance for the merged manifest
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.merge.outputs.digest }}
+          push-to-registry: true
+
+  release:
+    name: GitHub Release from CHANGELOG
+    needs: merge
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract CHANGELOG section for this version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { in_section=1; next }
+            /^## \[/ { if (in_section) exit }
+            in_section { print }
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md
+          {
+            echo ""
+            echo "---"
+            echo ""
+            echo "Container image: \`ghcr.io/${{ github.repository }}:${GITHUB_REF_NAME}\` (linux/amd64 + linux/arm64, digest \`${{ needs.merge.outputs.digest }}\`)"
+            echo ""
+            echo "Pull it with: \`docker pull ghcr.io/${{ github.repository }}:${GITHUB_REF_NAME}\`"
+            echo ""
+            echo "Deployment: see docs/deployment.md. Release process: docs/releasing.md."
+          } >> release-notes.md
+          echo "----- release notes -----"
+          cat release-notes.md
+      - name: Create or update the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Dokku UI ${{ github.ref_name }}
+          body_path: release-notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: false

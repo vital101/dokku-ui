@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # Reused as the gate by release.yml so a tag can never ship past CI.
+  workflow_call:
 
 # Least privilege: CI only reads the repo (the release workflow gets its own,
 # narrower write grant for GHCR).
