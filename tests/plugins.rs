@@ -324,7 +324,7 @@ async fn hx_install_without_confirm_renders_masked_confirm_card() {
         hx_form_request(
             "/plugins/install",
             format!(
-                "csrf_token={csrf}&catalog=&url=https%3A%2F%2Fuser%3Atok3n%40example.com%2Forg%2Fmypluginrepo.git&name=&committish=&confirmed="
+                "csrf_token={csrf}&catalog=&url=https%3A%2F%2Fuser%3Atok3n%40example.com%2Forg%2Fmypluginrepo.git&name=&committish="
             ),
         )
         .cookie(cookie)
@@ -605,7 +605,7 @@ async fn hx_update_confirms_then_streams() {
         &app,
         hx_form_request(
             "/plugins/update",
-            format!("csrf_token={csrf}&name=redis&committish=2.0.0&confirmed="),
+            format!("csrf_token={csrf}&name=redis&committish=2.0.0"),
         )
         .cookie(cookie.clone())
         .to_request(),
@@ -694,7 +694,7 @@ async fn install_non_htmx_without_confirm_renders_full_confirm_page() {
         &app,
         form_request(
             "/plugins/install",
-            format!("csrf_token={csrf}&catalog=mariadb&url=&name=&committish=&confirmed="),
+            format!("csrf_token={csrf}&catalog=mariadb&url=&name=&committish="),
         )
         .cookie(cookie)
         .to_request(),
@@ -1145,5 +1145,101 @@ async fn update_refresh_preserves_show_core_filter() {
     assert!(
         body.contains(r#"hx-get="/plugins/partials/list?show_core=on""#),
         "shell initial load carries the filter: {body}"
+    );
+}
+
+/// Regression: the step-1 browser forms send no `confirmed` parameter at
+/// all (absence means "render the confirm card"). These bodies deliberately
+/// omit it — and, for the htmx cases, every other optional field too — so
+/// deserialization defaults are exercised exactly as in production. Before
+/// the defaults existed, both endpoints 400'd with
+/// `missing field \`confirmed\``.
+#[tokio::test]
+async fn hx_update_without_confirmed_field_renders_confirm_card() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request("/plugins/update", format!("csrf_token={csrf}&name=redis"))
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "step 1 must not 400");
+    let body = get_body(resp).await;
+    assert!(body.contains("data-modal-confirm"), "{body}");
+    assert!(body.contains("dokku plugin:update redis"), "{body}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginUpdate { .. })),
+        "nothing updates before confirmation"
+    );
+}
+
+#[tokio::test]
+async fn hx_install_without_confirmed_field_renders_confirm_card() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        hx_form_request(
+            "/plugins/install",
+            format!("csrf_token={csrf}&catalog=mariadb"),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "step 1 must not 400");
+    let body = get_body(resp).await;
+    assert!(body.contains("data-modal-confirm"), "{body}");
+    assert!(
+        body.contains("dokku plugin:install https://github.com/dokku/dokku-mariadb.git"),
+        "{body}"
+    );
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginInstall { .. })),
+        "nothing installs before confirmation"
+    );
+}
+
+#[tokio::test]
+async fn non_htmx_update_without_confirmed_field_renders_confirm_page() {
+    let (state, client, _dir) = test_state_with_shared_client(plugins_client()).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+    let csrf = plugins_csrf(&app, &cookie).await;
+
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/plugins/update",
+            format!("csrf_token={csrf}&name=redis&committish="),
+        )
+        .cookie(cookie)
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "step 1 must not 400");
+    let body = get_body(resp).await;
+    assert!(body.contains("<!doctype html>"), "full page: {body}");
+    assert!(body.contains("data-modal-confirm"), "{body}");
+    assert!(
+        client
+            .calls()
+            .iter()
+            .all(|call| !matches!(call, DokkuCommand::PluginUpdate { .. })),
+        "nothing updates before confirmation"
     );
 }

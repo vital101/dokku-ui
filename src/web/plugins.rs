@@ -250,10 +250,18 @@ async fn installed_plugins(state: &AppState) -> Result<Vec<PluginInfo>, crate::d
 #[derive(Deserialize)]
 pub struct InstallForm {
     /// Catalog plugin name, or empty for the "Other…" custom URL.
+    #[serde(default)]
     catalog: String,
+    #[serde(default)]
     url: String,
+    #[serde(default)]
     name: String,
+    #[serde(default)]
     committish: String,
+    /// Absent on the step-1 form submission (only the confirm card sends
+    /// `confirmed=on`); without the default the extractor 400s before the
+    /// handler can render the confirm card. Mirrors the deploy forms.
+    #[serde(default)]
     confirmed: String,
     /// Preserves the list's core-visibility filter across the run refresh.
     #[serde(default)]
@@ -439,8 +447,14 @@ pub async fn install(
 
 #[derive(Deserialize)]
 pub struct UpdateForm {
+    #[serde(default)]
     name: String,
+    #[serde(default)]
     committish: String,
+    /// Absent on the step-1 form submission (only the confirm card sends
+    /// `confirmed=on`); without the default the extractor 400s before the
+    /// handler can render the confirm card. Mirrors the deploy forms.
+    #[serde(default)]
     confirmed: String,
     /// Preserves the list's core-visibility filter across the run refresh.
     #[serde(default)]
