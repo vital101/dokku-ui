@@ -149,7 +149,9 @@ jobs:
           done <<< "${{ steps.meta.outputs.tags }}"
           refs=()
           for d in /tmp/digests/*; do
-            refs+=("ghcr.io/${{ github.repository }}@${d##*/}")
+            # Digest files are named by bare hex; imagetools needs the
+            # full @sha256:<hex> reference form.
+            refs+=("ghcr.io/${{ github.repository }}@sha256:${d##*/}")
           done
           echo "creating manifest from: ${refs[*]}"
           docker buildx imagetools create "${args[@]}" "${refs[@]}"
