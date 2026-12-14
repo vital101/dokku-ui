@@ -95,11 +95,11 @@ async fn execute_job(state: AppState, job_id: String, owner: String) {
 
     // A run that was already swept (its owner died mid-flight and another
     // process failed it) must not be re-executed: retire the job quietly.
-    if let Ok(Some(row)) = state.action_runs.get(&job.run_id).await {
-        if row.outcome.is_some() {
-            let _ = state.jobs.complete(&job_id).await;
-            return;
-        }
+    if let Ok(Some(row)) = state.action_runs.get(&job.run_id).await
+        && row.outcome.is_some()
+    {
+        let _ = state.jobs.complete(&job_id).await;
+        return;
     }
 
     let result = run_plan(&state, &job_id, &job.run_id, &job.payload).await;
@@ -169,15 +169,15 @@ async fn execute_job(state: AppState, job_id: String, owner: String) {
 /// destroyed. Best-effort: a bookkeeping failure never fails the job.
 async fn record_deploy_outcomes(state: &AppState, plan: &[JobSpec], ok: bool) {
     for spec in plan {
-        if let Some((kind, app, value)) = spec.deploy_source() {
-            if let Err(err) = state.deploy_sources.record(app, kind, value, ok).await {
-                tracing::warn!(error = %err, "failed to record deploy source outcome");
-            }
+        if let Some((kind, app, value)) = spec.deploy_source()
+            && let Err(err) = state.deploy_sources.record(app, kind, value, ok).await
+        {
+            tracing::warn!(error = %err, "failed to record deploy source outcome");
         }
-        if let JobSpec::AppDestroy { app } = spec {
-            if let Err(err) = state.deploy_sources.delete_app(app).await {
-                tracing::warn!(error = %err, "failed to clear deploy sources for destroyed app");
-            }
+        if let JobSpec::AppDestroy { app } = spec
+            && let Err(err) = state.deploy_sources.delete_app(app).await
+        {
+            tracing::warn!(error = %err, "failed to clear deploy sources for destroyed app");
         }
     }
 }
@@ -612,13 +612,12 @@ fn persist_lines(
             }
         }
         let rest = partial.trim_end_matches(['\n', '\r']);
-        if !rest.is_empty() {
-            if let Err(err) = repo
+        if !rest.is_empty()
+            && let Err(err) = repo
                 .append_line(&run_id, seq as usize, rest, &redactions)
                 .await
-            {
-                tracing::warn!(error = %err, "failed to persist run line");
-            }
+        {
+            tracing::warn!(error = %err, "failed to persist run line");
         }
     })
 }

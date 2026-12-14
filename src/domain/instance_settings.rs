@@ -41,10 +41,10 @@ impl InstanceSettings {
         }
 
         let login_banner = normalize(login_banner);
-        if let Some(banner) = &login_banner {
-            if banner.chars().count() > 280 || banner.contains('\0') {
-                return Err(InstanceSettingsError::InvalidLoginBanner);
-            }
+        if let Some(banner) = &login_banner
+            && (banner.chars().count() > 280 || banner.contains('\0'))
+        {
+            return Err(InstanceSettingsError::InvalidLoginBanner);
         }
 
         let mut patterns = Vec::new();

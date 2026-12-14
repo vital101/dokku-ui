@@ -330,10 +330,10 @@ pub fn upstream_plugin_repo(
     if let Some(recorded) = recorded {
         return Some(recorded.clone());
     }
-    if let Some(entry) = catalog {
-        if let Some(repo) = github_repo_from_url(entry.url) {
-            return Some(repo);
-        }
+    if let Some(entry) = catalog
+        && let Some(repo) = github_repo_from_url(entry.url)
+    {
+        return Some(repo);
     }
     if is_valid_plugin_name(name) {
         PluginRepo::new("dokku", &format!("dokku-{name}"))

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/vital101/dokku-ui/actions/workflows/ci.yml/badge.svg)](https://github.com/vital101/dokku-ui/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-%E2%89%A51.85-orange)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-%E2%89%A51.94-orange)](https://www.rust-lang.org/)
 [![Dokku](https://img.shields.io/badge/Dokku-verified%200.38.4-1f6f8b)](https://dokku.com/)
 [![Container](https://img.shields.io/badge/GHCR-ghcr.io%2Fvital101%2Fdokku--ui-2b5dab)](https://github.com/vital101/dokku-ui/pkgs/container/dokku-ui)
 

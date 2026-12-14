@@ -39,15 +39,7 @@ jobs:
         with:
           command: check licenses advisories bans sources
 
-  cargo-audit:
-    name: cargo audit (RustSec advisories)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      security-events: write # upload SARIF results
-    steps:
-      - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2.0.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+  # No separate `cargo audit` job: cargo-deny's advisories check already
+  # queries the same RustSec DB, and deny.toml is the single place where
+  # reviewed, expiring advisory exceptions are recorded. A second tool
+  # would either duplicate that list or fail on the reviewed IDs.

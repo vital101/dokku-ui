@@ -150,16 +150,15 @@ pub fn mask_url_credentials(value: &str) -> String {
 /// them, and literal redaction covers every occurrence.
 pub fn remote_secret_fragments(url: &str) -> Vec<String> {
     let mut fragments = vec![url.to_owned()];
-    if let Some((_, rest)) = url.split_once("://") {
-        if let Some((userinfo, _)) = rest.split_once('@') {
-            if userinfo.contains(':') {
-                fragments.push(userinfo.to_owned());
-                if let Some((_, password)) = userinfo.split_once(':') {
-                    if !password.is_empty() {
-                        fragments.push(password.to_owned());
-                    }
-                }
-            }
+    if let Some((_, rest)) = url.split_once("://")
+        && let Some((userinfo, _)) = rest.split_once('@')
+        && userinfo.contains(':')
+    {
+        fragments.push(userinfo.to_owned());
+        if let Some((_, password)) = userinfo.split_once(':')
+            && !password.is_empty()
+        {
+            fragments.push(password.to_owned());
         }
     }
     fragments

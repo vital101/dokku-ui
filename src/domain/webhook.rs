@@ -38,15 +38,14 @@ pub fn repo_matches(configured: &str, payload: &serde_json::Value) -> bool {
     let repository = payload.get("repository");
     // `full_name` has no host, so it is only meaningful for a github.com
     // remote; otherwise a GitLab repo with the same owner/name would match.
-    if configured.starts_with("github.com/") {
-        if let Some(full_name) = repository
+    if configured.starts_with("github.com/")
+        && let Some(full_name) = repository
             .and_then(|repo| repo.get("full_name"))
             .and_then(|value| value.as_str())
-        {
-            let tail = configured.split_once('/').map(|(_, tail)| tail);
-            if tail.is_some_and(|tail| full_name.eq_ignore_ascii_case(tail)) {
-                return true;
-            }
+    {
+        let tail = configured.split_once('/').map(|(_, tail)| tail);
+        if tail.is_some_and(|tail| full_name.eq_ignore_ascii_case(tail)) {
+            return true;
         }
     }
     ["clone_url", "ssh_url", "git_url", "html_url"]

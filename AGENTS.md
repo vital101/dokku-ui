@@ -58,7 +58,7 @@ Why not bare `cargo test`: `static/css/app.css` is a generated, gitignored artif
 
 ## Conventions
 
-- Rust 2024 edition, MSRV 1.85. `thiserror` enums; `anyhow` never crosses the web boundary; no `unwrap`/`expect` outside `main` and tests.
+- Rust 2024 edition, MSRV 1.94 (raised from 1.85 at public launch: sqlx 0.9 already required 1.94 — verified the old lock fails `cargo +1.85 check`). `thiserror` enums; `anyhow` never crosses the web boundary; no `unwrap`/`expect` outside `main` and tests.
 - Tailwind v4 standalone CLI (no `tailwind.config.js`); `@source` directives in `assets/input.css` scan `templates/` and `src/`, so Tailwind classes built as Rust strings are picked up.
 - TDD is the working style; definition of done = tests green, `make lint` clean, `make coverage-gate` ≥ 90%.
 - Dev state lives in gitignored `dev-data/` (SQLite DB, SSH key, known_hosts); settings default to it (`src/settings.rs`). `SECRET_KEY` default is a committed dev value — never reuse it for prod.

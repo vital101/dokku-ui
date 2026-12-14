@@ -88,10 +88,11 @@ impl DokkuClient for RestartFlipsReportClient {
         if matches!(command, DokkuCommand::PsRestart { .. }) {
             self.restarted.store(true, Ordering::SeqCst);
         }
-        if let DokkuCommand::PsReport { app } = command {
-            if app.as_str() == "alpha" && self.restarted.load(Ordering::SeqCst) {
-                return Ok(ps_report(false, true, 0));
-            }
+        if let DokkuCommand::PsReport { app } = command
+            && app.as_str() == "alpha"
+            && self.restarted.load(Ordering::SeqCst)
+        {
+            return Ok(ps_report(false, true, 0));
         }
         self.inner.exec(command).await
     }

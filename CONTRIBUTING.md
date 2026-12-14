@@ -114,7 +114,9 @@ These are load-bearing requirements, not style preferences:
   classes in templates/`src/` (scanned via `@source` in `assets/input.css`).
 - **Errors:** `thiserror` enums in the crate; `anyhow` never crosses the
   web boundary; no `unwrap`/`expect` outside `main` and tests.
-- **Rust 2024 edition, MSRV 1.85.**
+- **Rust 2024 edition, MSRV 1.94** (enforced by the CI MSRV job against the
+  committed `Cargo.lock`; raised from 1.85 at launch because sqlx 0.9
+  already required 1.94 — see `CHANGELOG.md`).
 
 ## Pull requests
 
