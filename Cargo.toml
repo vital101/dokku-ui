@@ -8,7 +8,7 @@ license = "MIT"
 
 [dependencies]
 actix-files = "0.6"
-actix-session = "0.11"
+actix-session = "0.12"
 actix-web = "4"
 anyhow = "1"
 argon2 = "0.6"
