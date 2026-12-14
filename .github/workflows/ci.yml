@@ -57,7 +57,7 @@ jobs:
       # regressions here even though dev/CI otherwise float on stable.
       # (Raised from 1.85 at launch: sqlx 0.9 in the committed lock already
       # required 1.94, so 1.85 was no longer a true MSRV.)
-      - uses: dtolnay/rust-toolchain@1.94
+      - uses: dtolnay/rust-toolchain@1.120
       - uses: Swatinem/rust-cache@v2
         with:
           key: msrv-1.94
