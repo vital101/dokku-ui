@@ -7,7 +7,7 @@ description = "Server-rendered management UI for Dokku"
 license = "MIT"
 
 [dependencies]
-actix-files = "0.6"
+actix-files = "0.7"
 actix-session = "0.11"
 actix-web = "4"
 anyhow = "1"
