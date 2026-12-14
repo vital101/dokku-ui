@@ -55,9 +55,9 @@ Maintainer steps, in order:
 ## What the tag push produces
 
 - Image `ghcr.io/vital101/dokku-ui` for `linux/amd64` + `linux/arm64`
-  (native build jobs merged into one manifest), tags `vX.Y.Z`, `X.Y`
-  (moving minor), and `latest` (stable releases only — pre-release tags
-  like `v0.2.0-rc.1` never move `latest` or `X.Y`).
+  (native build jobs merged into one manifest), tags `X.Y.Z`, `vX.Y.Z`,
+  `X.Y` (moving minor), and `latest` (stable releases only — pre-release
+  tags like `v0.2.0-rc.1` never move `latest` or `X.Y`).
 - GitHub provenance attestation + SBOM for the image (verify with
   `gh attestation verify oci://ghcr.io/vital101/dokku-ui:vX.Y.Z`).
 - A GitHub Release whose body is the matching `CHANGELOG.md` section —
