@@ -263,6 +263,9 @@ All POSTs are `CsrfForm<T>` + auth-gated. Actions stay no-JS-safe: without JS th
 | `DOKKU_SSH_USER` | `dokku` | `dokku` | |
 | `DOKKU_SSH_KEY_PATH` | `./dev-data/ssh/id_ed25519` | `/app/data/ssh/id_ed25519` | ed25519 private key |
 | `DOKKU_SSH_HOST_KEYS_PATH` | `./dev-data/ssh/known_hosts` | `/app/data/ssh/known_hosts` | first-use store |
+| `DOKKU_ROOT_SSH_USER` | unset | unset (set `root` to enable) | second SSH login for root-gated commands (`plugin:install`/`plugin:update`, `ssh-keys:add`/`remove`); unset routes them over the main `dokku` connection, where dokku refuses with "must be run as root" (the run log appends a hint naming this variable) |
+| `DOKKU_ROOT_SSH_KEY_PATH` | main key | main key | key for the root login; must be authorized as a **plain** `authorized_keys` entry for that user (not an sshcommand-forced one — the root session sends an explicit `dokku ` prefix) |
+| `PLUGIN_VERSIONS_TTL_SECS` | 86400 | — | latest-plugin-version lookup cache TTL; `0` disables fetching |
 | `DATABASE_URL` | `sqlite://dev-data/dokku-ui.db` | `sqlite:///app/data/dokku-ui.db` | sqlx SQLite |
 | `SECRET_KEY` | dev value committed | Dokku config secret | actix-session cookie signing (≥32 bytes hex) |
 | `SESSION_TTL_SECS` | 604800 | — | |
@@ -328,6 +331,9 @@ dokku config:set dokku-ui SECRET_KEY=<64-hex> DOKKU_HOST=<host> COOKIE_SECURE=tr
 # generate keypair for the app, authorize on the host:
 ssh-keygen -t ed25519 -f /var/lib/dokku/data/services/dokku-ui/ssh/id_ed25519 -N ''
 dokku ssh-keys:add dokku-ui /var/lib/dokku/data/services/dokku-ui/ssh/id_ed25519.pub
+# root-gated commands (plugin install/update, ssh-keys add/remove) need a second root login:
+cat /var/lib/dokku/data/services/dokku-ui/ssh/id_ed25519.pub >> /root/.ssh/authorized_keys  # PLAIN entry, no sshcommand forced command
+dokku config:set dokku-ui DOKKU_ROOT_SSH_USER=root
 git remote add dokku dokku@<host>:dokku-ui
 git push dokku main
 ```

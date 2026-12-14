@@ -336,7 +336,7 @@ impl RusshClient {
             None
         };
         let fut = self.run_command(&remote_command, sink, stdin, max_stream, use_root);
-        match timeout {
+        let result = match timeout {
             Some(secs) => match tokio::time::timeout(secs, fut).await {
                 Ok(result) => result,
                 Err(_) => {
@@ -347,7 +347,8 @@ impl RusshClient {
                 }
             },
             None => fut.await,
-        }
+        };
+        with_root_hint(command, self.root_user.is_some(), result)
     }
 
     fn load_key(path: &Path) -> Result<PrivateKeyWithHashAlg, DokkuError> {
@@ -358,6 +359,41 @@ impl RusshClient {
         let key = decode_secret_key(&secret, None)
             .map_err(|err| DokkuError::KeyParse(err.to_string()))?;
         Ok(PrivateKeyWithHashAlg::new(Arc::new(key), None))
+    }
+}
+
+/// Dokku refuses root-gated commands run over the main (`dokku` user)
+/// connection with exit 1 and `This command must be run as root`. When no
+/// root identity is configured that failure is operator configuration, not
+/// a plugin problem, so the run log gets a hint naming the fix instead of
+/// leaving the bare refusal to interpret. Configured root sessions and
+/// every other outcome pass through untouched.
+fn with_root_hint(
+    command: &DokkuCommand,
+    root_configured: bool,
+    result: Result<DokkuOutput, DokkuError>,
+) -> Result<DokkuOutput, DokkuError> {
+    if root_configured || !command.requires_root() {
+        return result;
+    }
+    match result {
+        Err(DokkuError::Exit { code, stderr }) if stderr.contains("must be run as root") => {
+            let separator = if stderr.is_empty() || stderr.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            Err(DokkuError::Exit {
+                code,
+                stderr: format!(
+                    "{stderr}{separator}Hint: this command must run as root, but no root \
+                     SSH session is configured. Set DOKKU_ROOT_SSH_USER=root on the \
+                     dokku-ui app and add the app's public key as a plain \
+                     authorized_keys entry for that user, then restart the app."
+                ),
+            })
+        }
+        other => other,
     }
 }
 
@@ -569,5 +605,44 @@ mod tests {
         // session (no sshcommand forced-command double prefix).
         let same = client_with(&[("DOKKU_SSH_USER", "root"), ("DOKKU_ROOT_SSH_USER", "root")]);
         assert!(!same.use_root_session(&install));
+    }
+
+    #[test]
+    fn root_refusal_gets_config_hint_only_when_unconfigured() {
+        let install = DokkuCommand::PluginInstall {
+            url: "https://github.com/dokku/dokku-redis.git".into(),
+            name: None,
+            committish: None,
+        };
+        let refused = Err(DokkuError::Exit {
+            code: 1,
+            stderr: " !     This command must be run as root\n".to_owned(),
+        });
+
+        // Unconfigured: the refusal gains the DOKKU_ROOT_SSH_USER hint.
+        let hinted = with_root_hint(&install, false, refused.clone());
+        let Err(DokkuError::Exit { code, stderr }) = &hinted else {
+            panic!("expected exit error, got {hinted:?}");
+        };
+        assert_eq!(*code, 1);
+        assert!(stderr.contains("must be run as root"), "{stderr}");
+        assert!(stderr.contains("DOKKU_ROOT_SSH_USER=root"), "{stderr}");
+        assert!(stderr.contains("authorized_keys"), "{stderr}");
+
+        // Configured root session: dokku's stderr passes through verbatim.
+        assert_eq!(with_root_hint(&install, true, refused.clone()), refused);
+        // Non-root-gated commands and unrelated failures are untouched.
+        assert_eq!(
+            with_root_hint(&DokkuCommand::PluginList, false, refused.clone()),
+            refused
+        );
+        let other = Err(DokkuError::Exit {
+            code: 1,
+            stderr: "boom".to_owned(),
+        });
+        assert_eq!(with_root_hint(&install, false, other.clone()), other);
+        // Successes pass through.
+        let ok = Ok(DokkuOutput::ok("done"));
+        assert_eq!(with_root_hint(&install, false, ok.clone()), ok);
     }
 }
