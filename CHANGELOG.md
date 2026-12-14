@@ -9,26 +9,7 @@ patch releases are fixes. See [`docs/releasing.md`](docs/releasing.md).
 
 ## [Unreleased]
 
-### Changed
-
-- `Cargo.lock` updated to the latest semver-compatible releases (first
-  `cargo-deny` run found dozens of RustSec advisories in the stale lock).
-- **MSRV raised from 1.85 to 1.94.** The old declaration was already
-  untrue: `sqlx-sqlite 0.9.0` in the previous lock requires rustc 1.94
-  (verified: `cargo +1.85 check` fails on the old lock, passes on
-  `+1.94`). The aligned MSRV also unblocks the advisory fixes below.
-
-### Security
-
-- `deny.toml` initial policy: licenses/bans/sources hard-deny (clean);
-  advisories deny-by-default. The lockfile update + MSRV alignment fixed
-  every advisory except five tied to pinned lines (`russh` 0.63 +
-  `rsa` rc, `h2` 0.3 via actix-http 3, Windows-only `actix-files`,
-  `cookie` 0.16 via actix-session), recorded as reviewed exceptions
-  expiring 2027-06-30 with `unused-ignored-advisory = "deny"` so stale
-  exceptions fail CI.
-
-## [0.1.0] - TBD
+## [0.1.0] - 2026-12-14
 
 First public release. Backfilled from the pre-publication history
 (71 commits, Sep–Dec 2026); everything below ships in this release.
@@ -81,11 +62,27 @@ First public release. Backfilled from the pre-publication history
   templates, CI with a hard ≥90% coverage gate, and a tagged-release
   pipeline publishing multi-arch GHCR images with provenance attestations.
 
+### Changed
+
+- `Cargo.lock` updated to the latest semver-compatible releases (first
+  `cargo-deny` run found dozens of RustSec advisories in the stale lock).
+- **MSRV raised from 1.85 to 1.94.** The old declaration was already
+  untrue: `sqlx-sqlite 0.9.0` in the previous lock requires rustc 1.94
+  (verified: `cargo +1.85 check` fails on the old lock, passes on
+  `+1.94`). The aligned MSRV also unblocks the advisory fixes below.
+
 ### Security
 
 - Development-default `SECRET_KEY` is compiled in for local development
   only; production must set a fresh random value (documented in README,
   `docs/configuration.md`, and `SECURITY.md`).
+- `deny.toml` initial policy: licenses/bans/sources hard-deny (clean);
+  advisories deny-by-default. The lockfile update + MSRV alignment fixed
+  every advisory except five tied to pinned lines (`russh` 0.63 +
+  `rsa` rc, `h2` 0.3 via actix-http 3, Windows-only `actix-files`,
+  `cookie` 0.16 via actix-session), recorded as reviewed exceptions
+  expiring 2027-06-30 with `unused-ignored-advisory = "deny"` so stale
+  exceptions fail CI.
 
 [Unreleased]: https://github.com/vital101/dokku-ui/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/vital101/dokku-ui/releases/tag/v0.1.0
