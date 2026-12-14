@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Policy lives in deny.toml; advisories deny known-vulnerable crates.
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
