@@ -15,7 +15,7 @@ argon2 = "0.6"
 askama = "0.16"
 async-trait = "0.1"
 futures-util = "0.3"
-rand = "0.9"
+rand = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 ring = "0.17"
 russh = { version = "0.63", default-features = false, features = ["ring", "rsa", "flate2"] }
