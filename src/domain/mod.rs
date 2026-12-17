@@ -12,6 +12,7 @@ pub mod http_auth;
 pub mod image_tag;
 pub mod instance_settings;
 pub mod job;
+pub mod login_throttle;
 pub mod metrics;
 pub mod mount_spec;
 pub mod parse;
@@ -56,6 +57,9 @@ pub use instance_settings::{
 };
 pub use job::{
     AppAction, CompletionRefresh, CompletionSpec, JobPayload, JobSpec, JobSpecError, ServiceAction,
+};
+pub use login_throttle::{
+    ACCOUNT_POLICY, IP_POLICY, ThrottleBucket, ThrottlePolicy, ThrottleScope, account_key, ip_key,
 };
 pub use metrics::{
     ChartView, DataSizeAggregate, DataSizeSample, MetricAggregate, MetricPoint, MetricRange,

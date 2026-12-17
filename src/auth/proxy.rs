@@ -94,6 +94,30 @@ pub fn peer_is_trusted(peer: Option<IpAddr>, cidrs: &[Cidr]) -> bool {
     }
 }
 
+/// Resolves the client IP used for login throttling. The header is only
+/// consulted when the direct peer is inside `trusted_proxies`; entries are
+/// scanned right-to-left and trusted proxy hops are skipped, so a client
+/// cannot prepend a spoofed address to its own entry. Missing or malformed
+/// headers fall back to the peer address.
+pub fn resolve_client_ip(
+    peer: Option<IpAddr>,
+    forwarded_for: Option<&str>,
+    trusted_proxies: &[Cidr],
+) -> Option<IpAddr> {
+    let peer = peer?;
+    if !trusted_proxies.iter().any(|cidr| cidr.contains(peer)) {
+        return Some(peer);
+    }
+    let Some(header) = forwarded_for else {
+        return Some(peer);
+    };
+    header
+        .rsplit(',')
+        .filter_map(|entry| entry.trim().parse::<IpAddr>().ok())
+        .find(|ip| !trusted_proxies.iter().any(|cidr| cidr.contains(*ip)))
+        .or(Some(peer))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +171,47 @@ mod tests {
         assert!(!peer_is_trusted(Some(ip("1.2.3.4")), &cidrs));
         assert!(!peer_is_trusted(None, &cidrs));
         assert!(!peer_is_trusted(Some(ip("10.0.0.1")), &[]));
+    }
+
+    #[test]
+    fn client_ip_uses_forwarded_header_only_from_trusted_peers() {
+        let cidrs = parse_trusted_cidrs("10.0.0.0/8").expect("list");
+        assert_eq!(
+            resolve_client_ip(Some(ip("10.0.0.1")), Some("203.0.113.7"), &cidrs),
+            Some(ip("203.0.113.7"))
+        );
+        assert_eq!(
+            resolve_client_ip(Some(ip("10.0.0.1")), Some("203.0.113.7, 10.2.2.2"), &cidrs),
+            Some(ip("203.0.113.7")),
+            "trusted hops are skipped"
+        );
+        assert_eq!(
+            resolve_client_ip(
+                Some(ip("10.0.0.1")),
+                Some("198.51.100.9, 203.0.113.7"),
+                &cidrs
+            ),
+            Some(ip("203.0.113.7")),
+            "rightmost untrusted hop wins over a spoofed prefix"
+        );
+        assert_eq!(
+            resolve_client_ip(Some(ip("192.0.2.9")), Some("203.0.113.7"), &cidrs),
+            Some(ip("192.0.2.9")),
+            "untrusted peer header ignored"
+        );
+        assert_eq!(
+            resolve_client_ip(Some(ip("10.0.0.1")), None, &cidrs),
+            Some(ip("10.0.0.1"))
+        );
+        assert_eq!(
+            resolve_client_ip(Some(ip("10.0.0.1")), Some("not-an-ip"), &cidrs),
+            Some(ip("10.0.0.1"))
+        );
+        assert_eq!(
+            resolve_client_ip(Some(ip("10.0.0.1")), Some("10.3.3.3"), &cidrs),
+            Some(ip("10.0.0.1")),
+            "all-trusted header falls back to the peer"
+        );
+        assert_eq!(resolve_client_ip(None, Some("203.0.113.7"), &cidrs), None);
     }
 }

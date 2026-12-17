@@ -3,11 +3,13 @@ use actix_web::{HttpResponse, web};
 use askama::Template;
 use serde::Deserialize;
 
-use crate::auth::password::{hash_password, verify_password};
-use crate::auth::rbac::Role;
+use crate::auth::password::{hash_password, verify_login_password};
+use crate::auth::proxy::resolve_client_ip;
+use crate::domain::login_throttle::{account_key, ip_key};
 use crate::domain::{Email, Password};
 use crate::error::AppError;
 use crate::storage::instance_settings::{InstanceSettingsRepo, SqliteInstanceSettingsRepo};
+use crate::storage::login_throttle::{ReserveOutcome, SqliteLoginThrottle};
 use crate::storage::users::{SqliteUsersRepo, UsersRepo};
 use crate::web::auth_middleware::SESSION_USER_ID;
 use crate::web::csrf_form::{CsrfForm, ensure_csrf};
@@ -106,19 +108,57 @@ pub async fn login_form(
 pub async fn login_submit(
     state: web::Data<AppState>,
     session: Session,
+    req: actix_web::HttpRequest,
     form: CsrfForm<LoginForm>,
 ) -> Result<HttpResponse, AppError> {
     let form = form.0;
+    let account = account_key(&form.email);
+    let peer_ip = req.peer_addr().map(|addr| addr.ip());
+    let forwarded_for = req
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok());
+    let client_ip = resolve_client_ip(
+        peer_ip,
+        forwarded_for,
+        &state.settings.trusted_client_ip_proxies,
+    );
+    let ip = client_ip.map(ip_key);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+    let throttle = SqliteLoginThrottle::new(state.db.clone());
+    if let ReserveOutcome::Locked { retry_after_secs } =
+        throttle.reserve(&account, ip.as_deref(), now).await?
+    {
+        tracing::warn!(client_ip = ?client_ip, retry_after_secs, "login attempt throttled");
+        let csrf_token = ensure_csrf(&session).await?;
+        let next = safe_next(&form.next);
+        let banner = login_banner(&state).await;
+        let flash = take_flash(&session);
+        let message =
+            format!("Too many failed login attempts. Try again in {retry_after_secs} seconds.");
+        let page = LoginPage {
+            next: &next,
+            error: Some(&message),
+            csrf_token: &csrf_token,
+            banner: banner.as_deref(),
+            flash: flash.as_ref(),
+        };
+        let html = page.render()?;
+        return Ok(HttpResponse::TooManyRequests()
+            .content_type("text/html; charset=utf-8")
+            .insert_header(("Retry-After", retry_after_secs.to_string()))
+            .body(html));
+    }
+
     let repo = SqliteUsersRepo::new(state.db.clone());
     let user = repo.find_by_email(&form.email).await?;
+    let valid = verify_login_password(
+        &form.password,
+        user.as_ref().map(|user| user.password_hash.as_str()),
+    )?;
 
-    let password = Password::new(&form.password).ok();
-    let valid = match (&user, password) {
-        (Some(user), Some(password)) => verify_password(&password, &user.password_hash)?,
-        _ => false,
-    };
-
-    if !valid {
+    let Some(user) = user.filter(|_| valid) else {
         let csrf_token = ensure_csrf(&session).await?;
         let next = safe_next(&form.next);
         let banner = login_banner(&state).await;
@@ -131,9 +171,9 @@ pub async fn login_submit(
             flash: flash.as_ref(),
         };
         return render(&page);
-    }
+    };
 
-    let user = user.expect("user present when valid");
+    throttle.record_success(&account, ip.as_deref()).await?;
     session.renew();
     session
         .insert(SESSION_USER_ID, user.id)
@@ -204,7 +244,9 @@ pub async fn setup_submit(
     let password = password_result.expect("validated above");
     let hash = hash_password(&password)?;
     let repo = SqliteUsersRepo::new(state.db.clone());
-    let user = repo.insert(email.as_str(), &hash, Role::Admin).await?;
+    let Some(user) = repo.insert_first_admin(email.as_str(), &hash).await? else {
+        return Ok(redirect("/login"));
+    };
 
     session.renew();
     session

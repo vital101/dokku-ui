@@ -171,14 +171,14 @@ DB opened with `PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreig
 ## 6. Authentication design
 
 - **Password hashing**: argon2id, `Argon2::default()` params (m=19 MiB, t=2, p=1), PHC string stored. `hash(Password) -> HashString` and `verify(Password, &HashString) -> bool` wrap argon2; unit tests cover hash/verify + wrong password (cost: low-param variant in tests via injectable params).
-- **Login flow**: `POST /login` (CsrfForm<LoginRequest>) → `UsersRepo::find_by_email` → verify → `session.renew()` + insert `user_id` + new `csrf_token` → redirect `/`. Failures: generic "Invalid email or password", no user enumeration, session-scoped flash.
+- **Login flow**: `POST /login` (CsrfForm<LoginRequest>) → SQLite throttle check/reservation (per-account and per-IP; 5/10 failures per 15m, exponential 30s→15m lockout, `429` + `Retry-After`) → `UsersRepo::find_by_email` → exactly one Argon2 verification (real hash when present, dummy hash for unknown/invalid/sentinel hashes so response timing cannot enumerate accounts) → `session.renew()` + insert `user_id` + new `csrf_token` → redirect `/`. Failures: generic "Invalid email or password", no user enumeration, session-scoped flash. Client IP comes from the socket peer, or from the rightmost untrusted `X-Forwarded-For` hop when the peer is in `TRUSTED_CLIENT_IP_CIDRS` (independent of proxy-auth `TRUSTED_PROXY_CIDRS`).
 - **Setup wizard**: auth middleware short-circuits: `users_count == 0` → any route redirects to `/setup`. `POST /setup` creates the admin, logs in, `/setup` redirects away permanently once users exist (middleware-protected both ways).
 - **Middleware** (`auth::middleware`): allowlist `/healthz`, `/static/*`, `/login`, `/setup`, `/favicon.ico`. Everything else requires `session.user_id`. Unauthenticated HTML GET → 302 `/login` (with `next` param honored post-login); POST → 302 `/login` (no auth-gated forms reachable anyway).
 - **Logout**: `POST /logout` (CSRF-protected) → delete session row + clear cookie → redirect `/login`.
 - **CSRF**: 128-bit token in session data, rendered into every form via a `csrf_field.html` partial, enforced by a custom extractor `CsrfForm<T>` (rejects POST without valid token, double-submit comparison constant-time via `subtle`-backed `constant_time_eq`). Handlers take `CsrfForm<CreateApp>` — impossible to forget.
 - **Cookies**: session id set by `SessionMiddleware` with `CookieSecurity::Secure` off in dev (no TLS locally) / on in prod (behind Dokku nginx), `SameSite=Lax`, HttpOnly.
 - **Session TTL**: 7-day rolling (actix-session TTL + `expires_at` column).
-- Post-v1 (documented, not built): login rate-limiting, email confirmation, password reset.
+- Post-v1 (documented, not built): email confirmation.
 
 ## 7. Routes
 
@@ -328,6 +328,9 @@ dokku apps:create dokku-ui
 dokku storage:mount dokku-ui /var/lib/dokku/data/services/dokku-ui:/app/data
 dokku config:set dokku-ui SECRET_KEY=<64-hex> DOKKU_HOST=<host> COOKIE_SECURE=true \
   DATABASE_URL=sqlite:///app/data/dokku-ui.db DOKKU_SSH_KEY_PATH=/app/data/ssh/id_ed25519 ...
+# Optional: trust Dokku's nginx peer CIDR so login throttling keys on the real
+# client IP via X-Forwarded-For instead of sharing the proxy peer bucket.
+dokku config:set dokku-ui TRUSTED_CLIENT_IP_CIDRS=<proxy-peer-cidr>
 # generate keypair for the app, authorize on the host:
 ssh-keygen -t ed25519 -f /var/lib/dokku/data/services/dokku-ui/ssh/id_ed25519 -N ''
 dokku ssh-keys:add dokku-ui /var/lib/dokku/data/services/dokku-ui/ssh/id_ed25519.pub
@@ -386,14 +389,14 @@ Coverage protection rails: `main.rs` stays trivial; anything nontrivial lives be
 - Session TTL **7 days** rolling; host key **accept-on-first-use** with optional pinned file.
 - Logs default **200** lines, max **1000**, newest-last (dokku order).
 - Horizontal scaling: `ps:scale web=N` is supported — all request-path state lives in SQLite on the shared `/app/data` mount (see §11; same-host only). UTC everywhere.
-- No login rate-limiting in v1 (documented follow-up).
+- Login rate-limiting and timing-equalized password verification are implemented (see §6); CAPTCHA/alerting remains an operational option.
 - App Detail v1: scale per process type capped at **100** (UI guard); `ps:scale`
   timeout **120s**, `ps:rebuild` timeout **300s**; resources display-only;
   live CPU/memory deferred (no dokku command).
 
 ## 16. Post-v1 backlog (context, not scope)
 
-Deployments & build logs, one-off `run` commands, user management/roles UI, login rate limiting, manual certificate upload, ssh-keys management, plugin screens, backup/export, i18n, themes. (P0 foundations — config editing with re-auth reveal, live log tailing over SSE, durable audit + job queue + toasts, capability detection, RBAC/re-auth seams — the P1 app configuration UI — rename, deploy lock, domains, resource limits, cron, build config, plugin-gated maintenance/basic auth — and the P2 deploy paths + TLS work — Deploy tab, `git:sync`/`from-image`/`from-archive`, GitHub webhooks, Let's Encrypt + cert status, log process filter + failed deploy logs — are landed; see `GAPS.md`.)
+Deployments & build logs, one-off `run` commands, user management/roles UI, manual certificate upload, ssh-keys management, plugin screens, backup/export, i18n, themes. (P0 foundations — config editing with re-auth reveal, live log tailing over SSE, durable audit + job queue + toasts, capability detection, RBAC/re-auth seams — the P1 app configuration UI — rename, deploy lock, domains, resource limits, cron, build config, plugin-gated maintenance/basic auth — and the P2 deploy paths + TLS work — Deploy tab, `git:sync`/`from-image`/`from-archive`, GitHub webhooks, Let's Encrypt + cert status, log process filter + failed deploy logs — are landed; see `GAPS.md`.)
 
 ### Deferred from App Detail v1
 

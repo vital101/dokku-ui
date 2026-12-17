@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use crate::auth::proxy::{Cidr, parse_trusted_cidrs};
 use crate::auth::rbac::Role;
 
+pub const DEV_SECRET_KEY: &str = "dev-secret-key-change-me-0123456789abcdef";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub port: u16,
@@ -44,6 +46,10 @@ pub struct Settings {
     /// Reverse-proxy header auth is enabled only when this list is non-empty;
     /// the header is honored only when the direct peer falls inside it.
     pub trusted_proxy_cidrs: Vec<Cidr>,
+    /// Proxies whose `X-Forwarded-For` header is trusted when resolving the
+    /// client IP for login throttling. Independent of `trusted_proxy_cidrs`
+    /// so configuring IP extraction never enables proxy header authentication.
+    pub trusted_client_ip_proxies: Vec<Cidr>,
     /// Header carrying the authenticated user's email (lowercased).
     pub proxy_auth_header: String,
     /// Role granted to auto-registered proxy-auth users.
@@ -127,7 +133,7 @@ impl Settings {
         let secret_key = vars
             .get("SECRET_KEY")
             .cloned()
-            .unwrap_or_else(|| "dev-secret-key-change-me-0123456789abcdef".to_owned());
+            .unwrap_or_else(|| DEV_SECRET_KEY.to_owned());
         let session_ttl_secs = match vars.get("SESSION_TTL_SECS") {
             Some(raw) => raw
                 .parse::<u64>()
@@ -140,6 +146,9 @@ impl Settings {
                 .map_err(|_| SettingsError::InvalidCookieSecure(raw.clone()))?,
             None => false,
         };
+        if cookie_secure && secret_key == DEV_SECRET_KEY {
+            return Err(SettingsError::DefaultSecretKeyInProduction);
+        }
         let snapshot_refresh_secs = match vars.get("SNAPSHOT_REFRESH_SECS") {
             Some(raw) => raw
                 .parse::<u64>()
@@ -170,6 +179,11 @@ impl Settings {
         let trusted_proxy_cidrs = match vars.get("TRUSTED_PROXY_CIDRS") {
             Some(raw) => parse_trusted_cidrs(raw)
                 .map_err(|_| SettingsError::InvalidTrustedProxyCidrs(raw.clone()))?,
+            None => Vec::new(),
+        };
+        let trusted_client_ip_proxies = match vars.get("TRUSTED_CLIENT_IP_CIDRS") {
+            Some(raw) => parse_trusted_cidrs(raw)
+                .map_err(|_| SettingsError::InvalidTrustedClientIpCidrs(raw.clone()))?,
             None => Vec::new(),
         };
         let proxy_auth_header = vars
@@ -258,6 +272,7 @@ impl Settings {
             metrics_du_every_secs,
             metrics_ttl_secs,
             trusted_proxy_cidrs,
+            trusted_client_ip_proxies,
             proxy_auth_header,
             proxy_auth_default_role,
             image_tags_ttl_secs,
@@ -292,6 +307,10 @@ pub enum SettingsError {
     InvalidReauthTtl(String),
     #[error("TRUSTED_PROXY_CIDRS must be a comma-separated list of CIDRs, got `{0}`")]
     InvalidTrustedProxyCidrs(String),
+    #[error("TRUSTED_CLIENT_IP_CIDRS must be a comma-separated list of CIDRs, got `{0}`")]
+    InvalidTrustedClientIpCidrs(String),
+    #[error("SECRET_KEY must not be the committed development default when COOKIE_SECURE=true")]
+    DefaultSecretKeyInProduction,
     #[error("PROXY_AUTH_DEFAULT_ROLE must be admin, operator, or viewer, got `{0}`")]
     InvalidProxyAuthRole(String),
     #[error("IMAGE_TAGS_TTL_SECS must be a valid u64, got `{0}`")]
@@ -346,10 +365,7 @@ mod tests {
         assert_eq!(settings.dokku_root_ssh_user, None);
         assert_eq!(settings.dokku_root_ssh_key_path, None);
         assert_eq!(settings.command_timeout_secs, 30);
-        assert_eq!(
-            settings.secret_key,
-            "dev-secret-key-change-me-0123456789abcdef"
-        );
+        assert_eq!(settings.secret_key, DEV_SECRET_KEY);
         assert_eq!(settings.session_ttl_secs, 604_800);
         assert!(!settings.cookie_secure);
         assert_eq!(settings.snapshot_refresh_secs, 1800);
@@ -360,6 +376,7 @@ mod tests {
         assert_eq!(settings.metrics_du_every_secs, 900);
         assert_eq!(settings.metrics_ttl_secs, 7_776_000);
         assert!(settings.trusted_proxy_cidrs.is_empty());
+        assert!(settings.trusted_client_ip_proxies.is_empty());
         assert_eq!(settings.proxy_auth_header, "x-forwarded-user");
         assert_eq!(settings.proxy_auth_default_role, Role::Viewer);
         assert!(!settings.proxy_auth_enabled());
@@ -412,6 +429,7 @@ mod tests {
             ("RUN_LOG_TTL_SECS", "3600"),
             ("REAUTH_TTL_SECS", "60"),
             ("TRUSTED_PROXY_CIDRS", "10.0.0.0/8, 192.168.1.5"),
+            ("TRUSTED_CLIENT_IP_CIDRS", "172.17.0.0/16"),
             ("PROXY_AUTH_HEADER", "X-Auth-Request-Email"),
             ("PROXY_AUTH_DEFAULT_ROLE", "operator"),
             ("IMAGE_TAGS_TTL_SECS", "900"),
@@ -453,6 +471,7 @@ mod tests {
         assert_eq!(settings.run_log_ttl_secs, 3_600);
         assert_eq!(settings.reauth_ttl_secs, 60);
         assert_eq!(settings.trusted_proxy_cidrs.len(), 2);
+        assert_eq!(settings.trusted_client_ip_proxies.len(), 1);
         assert_eq!(settings.proxy_auth_header, "x-auth-request-email");
         assert_eq!(settings.proxy_auth_default_role, Role::Operator);
         assert!(settings.proxy_auth_enabled());
@@ -472,6 +491,10 @@ mod tests {
         let err = Settings::from_map(&map(&[("TRUSTED_PROXY_CIDRS", "10.0.0.0/8,bogus")]))
             .expect_err("invalid cidr");
         assert!(matches!(err, SettingsError::InvalidTrustedProxyCidrs(_)));
+
+        let err = Settings::from_map(&map(&[("TRUSTED_CLIENT_IP_CIDRS", "bogus")]))
+            .expect_err("invalid client ip cidr");
+        assert!(matches!(err, SettingsError::InvalidTrustedClientIpCidrs(_)));
 
         let err = Settings::from_map(&map(&[("PROXY_AUTH_DEFAULT_ROLE", "root")]))
             .expect_err("invalid role");
@@ -523,6 +546,20 @@ mod tests {
         let err =
             Settings::from_map(&map(&[("COOKIE_SECURE", "maybe")])).expect_err("invalid bool");
         assert!(matches!(err, SettingsError::InvalidCookieSecure(_)));
+    }
+
+    #[test]
+    fn rejects_the_dev_secret_key_when_cookies_are_secure() {
+        let err = Settings::from_map(&map(&[("COOKIE_SECURE", "true")]))
+            .expect_err("default secret rejected in prod");
+        assert!(matches!(err, SettingsError::DefaultSecretKeyInProduction));
+        assert!(
+            Settings::from_map(&map(&[
+                ("COOKIE_SECURE", "true"),
+                ("SECRET_KEY", "prod-key-that-is-not-the-default"),
+            ]))
+            .is_ok()
+        );
     }
 
     #[test]

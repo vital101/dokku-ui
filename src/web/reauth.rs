@@ -3,9 +3,8 @@ use actix_web::{HttpResponse, web};
 use askama::Template;
 use serde::Deserialize;
 
-use crate::auth::password::verify_password;
+use crate::auth::password::verify_login_password;
 use crate::auth::reauth::REAUTH_UNTIL;
-use crate::domain::Password;
 use crate::error::AppError;
 use crate::web::auth_handlers::safe_next;
 use crate::web::csrf_form::{CsrfForm, ensure_csrf};
@@ -86,11 +85,7 @@ pub async fn reauth_submit(
     let user = current_user(&state, &session).await?;
     let next = safe_next(&form.next);
 
-    let password = Password::new(&form.password).ok();
-    let valid = match password {
-        Some(password) => verify_password(&password, &user.password_hash)?,
-        None => false,
-    };
+    let valid = verify_login_password(&form.password, Some(&user.password_hash))?;
     if !valid {
         let csrf_token = ensure_csrf(&session).await?;
         let error = "Invalid password.";

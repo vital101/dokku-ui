@@ -24,6 +24,13 @@ pub trait UsersRepo: Send + Sync {
         password_hash: &str,
         role: Role,
     ) -> Result<User, sqlx::Error>;
+    /// Atomically inserts the first admin only when the users table is empty.
+    /// Returns `None` when another request won the first-run race.
+    async fn insert_first_admin(
+        &self,
+        email: &str,
+        password_hash: &str,
+    ) -> Result<Option<User>, sqlx::Error>;
     async fn update_role(&self, id: i64, role: Role) -> Result<(), sqlx::Error>;
     /// Role change with the last-admin predicate enforced atomically inside
     /// the statement; returns `false` when the guard fired.
@@ -112,6 +119,32 @@ impl UsersRepo for SqliteUsersRepo {
             role,
             created_at,
         })
+    }
+
+    async fn insert_first_admin(
+        &self,
+        email: &str,
+        password_hash: &str,
+    ) -> Result<Option<User>, sqlx::Error> {
+        let created_at = time::OffsetDateTime::now_utc().unix_timestamp();
+        let row: Option<(i64, i64)> = sqlx::query_as(
+            "INSERT INTO users (email, password_hash, role, created_at) \
+             SELECT ?, ?, 'admin', ? \
+             WHERE NOT EXISTS (SELECT 1 FROM users) \
+             RETURNING id, created_at",
+        )
+        .bind(email)
+        .bind(password_hash)
+        .bind(created_at)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|(id, created_at)| User {
+            id,
+            email: email.to_owned(),
+            password_hash: password_hash.to_owned(),
+            role: Role::Admin,
+            created_at,
+        }))
     }
 
     async fn update_role(&self, id: i64, role: Role) -> Result<(), sqlx::Error> {
@@ -264,6 +297,39 @@ mod tests {
     async fn find_by_unknown_id_returns_none() {
         let (repo, _dir) = repo().await;
         assert!(repo.find_by_id(999).await.expect("find").is_none());
+    }
+
+    #[tokio::test]
+    async fn insert_first_admin_only_succeeds_once() {
+        let (repo, _dir) = repo().await;
+        let first = repo
+            .insert_first_admin("first@example.com", "h1")
+            .await
+            .expect("insert first");
+        assert!(first.is_some());
+        assert_eq!(first.expect("first").role, Role::Admin);
+        let second = repo
+            .insert_first_admin("second@example.com", "h2")
+            .await
+            .expect("insert second");
+        assert!(second.is_none());
+        assert_eq!(repo.count().await.expect("count"), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_first_admin_inserts_have_one_winner() {
+        let dir = TempDir::new().expect("temp dir");
+        let url = format!("sqlite://{}/race.db", dir.path().display());
+        let pool = storage::connect(&url).await.expect("connect");
+        let first = SqliteUsersRepo::new(pool.clone());
+        let second = SqliteUsersRepo::new(pool);
+        let (a, b) = tokio::join!(
+            first.insert_first_admin("a@example.com", "h1"),
+            second.insert_first_admin("b@example.com", "h2")
+        );
+        let winners = [a.expect("a").is_some(), b.expect("b").is_some()];
+        assert_eq!(winners.into_iter().filter(|won| *won).count(), 1);
+        assert_eq!(first.count().await.expect("count"), 1);
     }
 
     #[tokio::test]

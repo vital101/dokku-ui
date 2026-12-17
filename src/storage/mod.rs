@@ -11,6 +11,7 @@ pub mod deploy_sources;
 pub mod image_tags;
 pub mod instance_settings;
 pub mod jobs;
+pub mod login_throttle;
 pub mod metrics;
 pub mod password_resets;
 pub mod plugin_versions;
@@ -132,12 +133,12 @@ mod tests {
              "SELECT name FROM sqlite_master WHERE type = 'table' \
               AND name IN ('snapshots', 'action_runs', 'action_run_lines', 'capabilities', 'action_jobs', \
                            'service_metric_samples', 'service_data_sizes', 'metrics_poll', \
-                           'metrics_data_attempts')",
+                           'metrics_data_attempts', 'login_throttle')",
         )
         .fetch_all(&pool)
         .await
         .expect("query tables");
-        assert_eq!(tables.len(), 9);
+        assert_eq!(tables.len(), 10);
     }
 
     #[tokio::test]
