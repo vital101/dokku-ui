@@ -8,6 +8,9 @@ services:
       PORT: 8080
       DATABASE_URL: sqlite://dev-data/dokku-ui.db?mode=rwc
       RUST_LOG: dokku_ui=debug,actix_web=info
+      # Keep parallel test-binary linking inside small Docker VM memory
+      # budgets; override with CARGO_BUILD_JOBS=... on larger machines.
+      CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-2}
     ports:
       - "8080:8080"
     volumes:

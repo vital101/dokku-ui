@@ -110,6 +110,11 @@ async fn tray_rows(
     let rows = summaries
         .into_iter()
         .filter(|summary| {
+            // Interactive terminal sessions are long-lived audit-only runs
+            // with no job row; they must not surface as "queued" toasts.
+            if summary.operation == "app.enter" {
+                return false;
+            }
             // Running/queued runs always show; finished runs show only for a
             // few minutes and until the actor dismisses them.
             summary.ok.is_none() || (now - summary.created_at < 300 && !acked.contains(&summary.id))

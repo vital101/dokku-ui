@@ -1,4 +1,4 @@
-use rand::RngCore;
+use rand::Rng;
 use subtle::ConstantTimeEq;
 
 pub fn generate_token() -> String {

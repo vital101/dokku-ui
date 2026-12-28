@@ -4,8 +4,17 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 
 use crate::domain::command::DokkuCommand;
+use crate::domain::terminal::TerminalSize;
 
-use super::client::{DokkuClient, DokkuError, DokkuOutput};
+use super::client::{DokkuClient, DokkuError, DokkuOutput, TerminalCommand, TerminalEvent};
+
+#[derive(Debug, Clone, Default)]
+struct MockTerminalConfig {
+    output: Vec<Vec<u8>>,
+    echo: bool,
+    finish: Option<(bool, String)>,
+    open_error: Option<DokkuError>,
+}
 
 #[derive(Debug)]
 pub struct MockClient {
@@ -13,6 +22,9 @@ pub struct MockClient {
     default: Result<DokkuOutput, DokkuError>,
     calls: Mutex<Vec<DokkuCommand>>,
     stdin_calls: Mutex<Vec<(DokkuCommand, String)>>,
+    terminal_config: Mutex<MockTerminalConfig>,
+    terminal_calls: Mutex<Vec<(DokkuCommand, TerminalSize)>>,
+    terminal_commands: Mutex<Vec<TerminalCommand>>,
 }
 
 impl Default for MockClient {
@@ -28,16 +40,59 @@ impl MockClient {
             default: Ok(DokkuOutput::ok("")),
             calls: Mutex::new(Vec::new()),
             stdin_calls: Mutex::new(Vec::new()),
+            terminal_config: Mutex::new(MockTerminalConfig::default()),
+            terminal_calls: Mutex::new(Vec::new()),
+            terminal_commands: Mutex::new(Vec::new()),
         }
     }
 
     pub fn with_default(default: Result<DokkuOutput, DokkuError>) -> Self {
         Self {
-            responses: Mutex::new(HashMap::new()),
             default,
-            calls: Mutex::new(Vec::new()),
-            stdin_calls: Mutex::new(Vec::new()),
+            ..Self::new()
         }
+    }
+
+    /// Overrides the scripted terminal session's initial output chunks.
+    pub fn with_terminal_output(self, chunks: Vec<Vec<u8>>) -> Self {
+        self.terminal_config.lock().expect("terminal lock").output = chunks;
+        self
+    }
+
+    /// Makes the scripted terminal echo every input chunk back as output.
+    pub fn with_terminal_echo(self, echo: bool) -> Self {
+        self.terminal_config.lock().expect("terminal lock").echo = echo;
+        self
+    }
+
+    /// Ends the scripted terminal after its initial output instead of waiting
+    /// for a close command (simulates the remote shell exiting).
+    pub fn with_terminal_finish(self, ok: bool, message: impl Into<String>) -> Self {
+        self.terminal_config.lock().expect("terminal lock").finish = Some((ok, message.into()));
+        self
+    }
+
+    /// Fails `open_terminal` before any session is established.
+    pub fn with_terminal_error(self, err: DokkuError) -> Self {
+        self.terminal_config
+            .lock()
+            .expect("terminal lock")
+            .open_error = Some(err);
+        self
+    }
+
+    pub fn terminal_calls(&self) -> Vec<(DokkuCommand, TerminalSize)> {
+        self.terminal_calls
+            .lock()
+            .expect("terminal calls lock")
+            .clone()
+    }
+
+    pub fn terminal_commands(&self) -> Vec<TerminalCommand> {
+        self.terminal_commands
+            .lock()
+            .expect("terminal commands lock")
+            .clone()
     }
 
     pub fn stub(self, command: DokkuCommand, output: Result<DokkuOutput, DokkuError>) -> Self {
@@ -88,6 +143,56 @@ impl DokkuClient for MockClient {
             .expect("stdin calls lock")
             .push((command.clone(), stdin.to_owned()));
         self.exec(command).await
+    }
+
+    async fn open_terminal(
+        &self,
+        command: &DokkuCommand,
+        initial_size: TerminalSize,
+        mut commands: tokio::sync::mpsc::Receiver<TerminalCommand>,
+        events: tokio::sync::mpsc::Sender<TerminalEvent>,
+    ) -> Result<(), DokkuError> {
+        self.terminal_calls
+            .lock()
+            .expect("terminal calls lock")
+            .push((command.clone(), initial_size));
+        let config = self.terminal_config.lock().expect("terminal lock").clone();
+        if let Some(err) = config.open_error {
+            return Err(err);
+        }
+        for chunk in config.output {
+            if events.send(TerminalEvent::Output(chunk)).await.is_err() {
+                return Err(DokkuError::StreamClosed);
+            }
+        }
+        if let Some((ok, message)) = config.finish {
+            let _ = events.send(TerminalEvent::Closed { ok, message }).await;
+            return Ok(());
+        }
+        while let Some(cmd) = commands.recv().await {
+            self.terminal_commands
+                .lock()
+                .expect("terminal commands lock")
+                .push(cmd.clone());
+            match cmd {
+                TerminalCommand::Data(data) => {
+                    if config.echo && events.send(TerminalEvent::Output(data)).await.is_err() {
+                        return Err(DokkuError::StreamClosed);
+                    }
+                }
+                TerminalCommand::Resize(_) => {}
+                TerminalCommand::Close => {
+                    let _ = events
+                        .send(TerminalEvent::Closed {
+                            ok: true,
+                            message: "Terminal session ended.".to_owned(),
+                        })
+                        .await;
+                    return Ok(());
+                }
+            }
+        }
+        Err(DokkuError::StreamClosed)
     }
 }
 

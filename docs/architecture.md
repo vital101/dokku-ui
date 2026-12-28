@@ -76,10 +76,24 @@ nicety; the 403 is authoritative.
 so failures render an inline retry card. Full pages still 404/403 normally.
 
 **Strict CSP, no inline JS/CSS.** Page JS is external
-(`static/js/actions.js`, `logs.js`, `theme.js`, `palette.js`); htmx is
-vendored; htmx's auto-injected style tag is disabled via meta config. A
-`CsrfForm<T>` extractor makes forgetting CSRF on a POST a compile-time
-impossibility.
+(`static/js/actions.js`, `logs.js`, `terminal.js`, `theme.js`,
+`palette.js`); htmx and xterm.js are vendored; htmx's auto-injected style
+tag is disabled via meta config. The Processes page is the one route with a
+scoped CSP exception: `style-src 'self' 'unsafe-inline'` (xterm.js injects
+`<style>` nodes and style attributes at runtime) and explicit `ws://`/`wss://`
+origins for the terminal WebSocket; every other page keeps the strict
+policy. A `CsrfForm<T>` extractor makes forgetting CSRF on a POST a
+compile-time impossibility.
+
+**Interactive terminals are channel-local SSH PTY sessions.** The Processes
+tab opens a modal that mints a single-use, CSRF-protected ticket (SQLite,
+30s TTL), then connects a WebSocket whose handshake validates the ticket
+owner/app and Origin. The server runs `dokku enter` through
+`DokkuClient::open_terminal` (PTY requested, no EOF sent), bridges raw bytes
+and resize control frames, and enforces `TERMINAL_MAX_SECS`/idle caps in the
+SSH task. Closing the modal closes only the channel; the shared SSH session
+survives. Sessions require `ManageApps` plus a valid re-auth window and are
+audited as `app.enter` runs.
 
 ## Dokku integration invariants (do not "fix")
 

@@ -8,6 +8,7 @@ use crate::domain::service_name::ServiceName;
 use crate::domain::service_plugin::{ServicePlugin, ServicePluginGeneration};
 use crate::domain::service_upgrade::ServiceUpgradeOptions;
 use crate::domain::storage_entry::StorageEntryName;
+use crate::domain::terminal::TerminalTarget;
 use crate::domain::types::{EnvVar, ScaleEntry};
 use std::time::Duration;
 
@@ -497,6 +498,14 @@ pub enum DokkuCommand {
         num_lines: u32,
         follow: bool,
         process: Option<String>,
+    },
+    /// `dokku enter <app> [<process-type> | --container-id <id>]`: interactive
+    /// shell over an allocated SSH PTY. Only used through
+    /// `DokkuClient::open_terminal`, never the one-shot `exec` path (which would
+    /// send EOF and end the shell immediately).
+    Enter {
+        app: AppName,
+        target: TerminalTarget,
     },
     LogsFailed {
         app: AppName,
@@ -1178,6 +1187,17 @@ impl DokkuCommand {
             DokkuCommand::LogsFailed { app } => {
                 vec!["logs:failed".into(), app.as_str().into()]
             }
+            DokkuCommand::Enter { app, target } => match target {
+                TerminalTarget::Process(process) => {
+                    vec!["enter".into(), app.as_str().into(), process.clone()]
+                }
+                TerminalTarget::Container(id) => vec![
+                    "enter".into(),
+                    app.as_str().into(),
+                    "--container-id".into(),
+                    id.as_str().into(),
+                ],
+            },
             DokkuCommand::NginxAccessLogs { app, follow } => {
                 let mut argv = vec!["nginx:access-logs".into(), app.as_str().into()];
                 if *follow {
@@ -1278,7 +1298,8 @@ impl DokkuCommand {
             | DokkuCommand::NginxErrorLogs { follow: true, .. }
             | DokkuCommand::PluginInstall { .. }
             | DokkuCommand::PluginUpdate { .. }
-            | DokkuCommand::ServiceLogs { follow: true, .. } => CommandTimeout::Indefinite,
+            | DokkuCommand::ServiceLogs { follow: true, .. }
+            | DokkuCommand::Enter { .. } => CommandTimeout::Indefinite,
             DokkuCommand::ServiceDataUsage { .. } => {
                 CommandTimeout::Slow(Duration::from_secs(DATA_SAMPLE_TIMEOUT_SECS))
             }
@@ -1401,6 +1422,27 @@ mod tests {
 
     fn entry(name: &str) -> StorageEntryName {
         StorageEntryName::try_from(name).expect("valid storage entry name")
+    }
+
+    #[test]
+    fn enter_argv_targets_process_or_container_id_and_has_no_timeout() {
+        let process = DokkuCommand::Enter {
+            app: app("myapp"),
+            target: TerminalTarget::process("web").expect("process"),
+        };
+        assert_eq!(process.argv(), vec!["enter", "myapp", "web"]);
+        assert_eq!(process.timeout(), CommandTimeout::Indefinite);
+        assert_eq!(process.requirement(), Requirement::Core);
+        assert!(!process.requires_root());
+
+        let container = DokkuCommand::Enter {
+            app: app("myapp"),
+            target: TerminalTarget::container("b1a216b5b1d4").expect("container"),
+        };
+        assert_eq!(
+            container.argv(),
+            vec!["enter", "myapp", "--container-id", "b1a216b5b1d4"]
+        );
     }
 
     #[test]

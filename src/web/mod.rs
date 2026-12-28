@@ -24,6 +24,7 @@ mod runs;
 mod security_headers;
 mod services;
 mod state;
+mod terminal;
 mod tls;
 mod toasts;
 mod users;
@@ -416,6 +417,15 @@ pub fn build_app(
             web::get().to(runs::action_events),
         )
         .route("/apps/{name}/logs/stream", web::get().to(logs::log_stream))
+        .route(
+            "/apps/{name}/terminal/modal",
+            web::get().to(terminal::modal),
+        )
+        .route(
+            "/apps/{name}/terminal/ticket",
+            web::post().to(terminal::ticket),
+        )
+        .route("/apps/{name}/terminal/ws", web::get().to(terminal::ws))
         .route(
             "/apps/{name}/activity",
             web::get().to(activity::app_activity),

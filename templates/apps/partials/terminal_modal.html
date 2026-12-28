@@ -1,0 +1,42 @@
+<div data-terminal-panel
+     data-app="{{ name }}"
+     data-ticket-url="/apps/{{ name }}/terminal/ticket"
+     data-target-kind="{{ target_kind }}"
+     data-target="{{ target_value }}"
+     data-csrf-token="{{ csrf_token }}"
+     data-container="{{ container_name }}"
+     class="flex max-h-[80vh] flex-col">
+  <div class="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
+    <div class="min-w-0">
+      <h2 class="flex flex-wrap items-center gap-2 text-sm font-medium text-white">
+        <span class="truncate font-mono">{{ container_name }}</span>
+        <span data-terminal-status
+              class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-400">
+          Connecting…
+        </span>
+      </h2>
+      <p class="mt-1 text-xs text-slate-400">
+        Interactive shell via <span class="font-mono">dokku enter</span> — not a full terminal client.
+      </p>
+    </div>
+    <div class="flex shrink-0 items-center gap-2">
+      <button type="button" data-terminal-disconnect
+              class="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
+        Disconnect
+      </button>
+      <button type="button" data-modal-close
+              class="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
+        Close
+      </button>
+    </div>
+  </div>
+  <div class="min-h-0 flex-1 bg-slate-950 p-3">
+    <div data-terminal-mount
+         aria-label="Terminal for {{ container_name }}"
+         class="h-[55vh] min-h-72 max-h-[32rem] overflow-hidden rounded-md border border-slate-800 bg-slate-950"></div>
+  </div>
+  <p class="shrink-0 border-t border-slate-800 px-5 py-3 text-xs text-slate-400">
+    Closing this dialog ends the session. Commands run inside the container's
+    configured shell as the container user.
+  </p>
+</div>

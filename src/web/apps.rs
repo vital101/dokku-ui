@@ -17,6 +17,7 @@ use crate::domain::env_file::{config_diff, parse_env_file};
 use crate::domain::job::{AppAction as JobAppAction, JobSpec};
 use crate::domain::parse::{LOG_LINES_MAX, LOG_LINES_MIN, clamp_log_lines, parse_http_auth_report};
 use crate::domain::resource::{is_valid_process_type, is_valid_resource_value};
+use crate::domain::terminal::TerminalTarget;
 use crate::domain::types::{EnvVar, HttpAuthReport, ResourceReport, ServiceInfo};
 use crate::error::AppError;
 use crate::storage::runs::TargetKind;
@@ -81,6 +82,15 @@ struct ProcessesPage<'a> {
     flash: Option<&'a FlashMessage>,
     name: &'a str,
     active_tab: &'static str,
+    /// Set after the reauth round trip: the page auto-opens this terminal
+    /// target's modal once it loads.
+    open_terminal: Option<TerminalTarget>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ProcessesQuery {
+    #[serde(default)]
+    open_terminal: Option<String>,
 }
 
 #[derive(Template)]
@@ -157,6 +167,7 @@ struct ProcessesPartial<'a> {
     scale_note: Option<String>,
     updated: String,
     can_manage: bool,
+    terminal_enabled: bool,
 }
 
 #[derive(Template)]
@@ -702,6 +713,7 @@ pub async fn processes(
     state: web::Data<AppState>,
     session: Session,
     path: web::Path<String>,
+    query: web::Query<ProcessesQuery>,
 ) -> Result<HttpResponse, AppError> {
     let name = path.into_inner();
     let user = current_user(&state, &session).await?;
@@ -709,12 +721,17 @@ pub async fn processes(
 
     let csrf_token = ensure_csrf(&session).await?;
     let flash = take_flash(&session);
+    let open_terminal = query
+        .open_terminal
+        .as_deref()
+        .and_then(|raw| TerminalTarget::parse_tagged(raw).ok());
     let page = ProcessesPage {
         email: &user.email,
         csrf_token: &csrf_token,
         flash: flash.as_ref(),
         name: &name,
         active_tab: "processes",
+        open_terminal,
     };
     render(&page)
 }
@@ -759,6 +776,7 @@ pub async fn processes_partial(
         scale_note,
         updated: format_age(snapshot.age()),
         can_manage: user.role.can_manage_apps(),
+        terminal_enabled: state.settings.terminal_enabled,
     };
     render(&page)
 }

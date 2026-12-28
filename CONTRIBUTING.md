@@ -10,7 +10,7 @@ are green, lint is clean, and coverage stays ≥ 90%.
 - Docker (with Compose v2) and Make.
 - That's it. The host needs **no Rust toolchain**: the dev image
   (`Dockerfile.dev`) carries rustfmt, clippy, llvm-tools, cargo-llvm-cov,
-  bacon, and the pinned Tailwind standalone binary (v4.3.3).
+  bacon, and the pinned Tailwind standalone binary (v4.3.5).
 
 ## Getting started
 
@@ -114,9 +114,10 @@ These are load-bearing requirements, not style preferences:
   classes in templates/`src/` (scanned via `@source` in `assets/input.css`).
 - **Errors:** `thiserror` enums in the crate; `anyhow` never crosses the
   web boundary; no `unwrap`/`expect` outside `main` and tests.
-- **Rust 2024 edition, MSRV 1.94** (enforced by the CI MSRV job against the
+- **Rust 2024 edition, MSRV 1.95** (enforced by the CI MSRV job against the
   committed `Cargo.lock`; raised from 1.85 at launch because sqlx 0.9
-  already required 1.94 — see `CHANGELOG.md`).
+  required 1.94, then to 1.95 for lock_api/parking_lot 0.5 — see
+  `CHANGELOG.md`).
 
 ## Pull requests
 

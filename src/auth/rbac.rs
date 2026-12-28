@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::domain::terminal::is_terminal_path;
+
 /// Built-in roles. The P0 RBAC decision (recorded in `GAPS.md`) locks in
 /// **own SQLite RBAC**: roles live in our `users` table behind a pure
 /// `authorize` check, with dokku's `teams`/`users` namespaces documented as a
@@ -95,6 +97,11 @@ pub fn permission_for(method: &str, path: &str) -> Permission {
         || path.starts_with("/plugins/")
     {
         return Permission::ManageUsers;
+    }
+    if is_terminal_path(path) {
+        // Interactive container shells are a mutation-class capability even
+        // though opening the modal and WebSocket handshake are GETs.
+        return Permission::ManageApps;
     }
     if method == "GET" || method == "HEAD" || method == "OPTIONS" {
         return Permission::View;
@@ -199,6 +206,31 @@ mod tests {
         // `/username` is not under the users namespace.
         assert_eq!(permission_for("GET", "/username"), Permission::View);
         assert_eq!(permission_for("POST", "/username"), Permission::ManageApps);
+    }
+
+    #[test]
+    fn terminal_routes_require_manage_apps_for_every_method() {
+        for path in [
+            "/apps/alpha/terminal/modal",
+            "/apps/alpha/terminal/ws",
+            "/apps/alpha/terminal/ticket",
+        ] {
+            assert_eq!(
+                permission_for("GET", path),
+                Permission::ManageApps,
+                "{path}"
+            );
+            assert_eq!(
+                permission_for("POST", path),
+                Permission::ManageApps,
+                "{path}"
+            );
+        }
+        assert_eq!(
+            permission_for("GET", "/apps/alpha/processes"),
+            Permission::View
+        );
+        assert_eq!(permission_for("GET", "/apps/terminal"), Permission::View);
     }
 
     #[test]

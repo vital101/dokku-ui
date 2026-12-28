@@ -52,6 +52,27 @@ rate limiting, which is why the dashboard's fan-out uses this single session.
 |---|---|---|
 | `LOG_STREAM_MAX_SECS` | `3600` (1h) | hard lifetime cap for a live-log tail. The SSE generator emits `event: end` (browser reconnects) while the SSH task independently closes the channel at the same deadline, so a lost viewer can never leave `docker logs --follow` running. `0` disables the cap (keepalives still run) |
 
+## Interactive app terminals
+
+The Processes tab can open a large modal terminal on a running container
+(`dokku enter`) over an SSH PTY and a WebSocket, rendered with vendored
+xterm.js. Opening one requires a `ManageApps` role and a fresh
+re-authentication window; the modal hosts the reauth form and reopens after
+verification. Tickets are single-use, 30-second, CSRF-minted rows in shared
+SQLite, so any web container can redeem a ticket minted by another. Session
+input/output is never persisted (only `app.enter` lifecycle lines in the
+audit trail), and each session's SSH channel is closed on viewer disconnect,
+idle timeout, or the hard lifetime cap without tearing down the shared SSH
+connection. Reverse proxies must forward WebSocket `Upgrade`/`Connection`
+headers (Dokku's nginx vhost does). Only the `docker-local` scheduler's
+`enter` trigger is assumed.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `TERMINAL_ENABLED` | `true` | global kill switch; `false` hides terminal controls and rejects modal/ticket/WS routes |
+| `TERMINAL_MAX_SECS` | `3600` (1h) | hard lifetime cap for one terminal session (enforced in the SSH task, independent of the browser); `0` disables |
+| `TERMINAL_IDLE_SECS` | `1800` (30m) | end a session after this long with no terminal input or output; `0` disables |
+
 ## Metrics sampling (service/volume stats)
 
 | Variable | Default | Purpose |

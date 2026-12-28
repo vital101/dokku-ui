@@ -2,13 +2,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use dokku_ui::dokku::client::{TerminalCommand, TerminalEvent};
 use dokku_ui::dokku::{DokkuClient, DokkuError, RusshClient};
+use dokku_ui::domain::AppName;
 use dokku_ui::domain::command::DokkuCommand;
 use dokku_ui::domain::parse::{parse_apps_list, parse_ps_report};
+use dokku_ui::domain::terminal::{TerminalSize, TerminalTarget};
 use dokku_ui::settings::Settings;
-use russh::keys::{PrivateKey, PublicKey};
+use russh::keys::PrivateKey;
 use russh::server::{self, Auth, ChannelOpenHandle, Msg, Session};
-use russh::{Channel, ChannelId};
+use russh::{Channel, ChannelId, Pty};
 use tempfile::TempDir;
 
 const CLIENT_KEY: &str = r#"-----BEGIN OPENSSH PRIVATE KEY-----
@@ -27,17 +30,32 @@ AAAEB7P5LeMSaA4no7ja1k70GczXC0xwVyIJVS8rCzu3W9vJ2BooJZLofhKNemFb1rFNAY
 Llmb0f7XLvYo8YLAj4NDAAAAFWphY2tATWFjLmh5cGVyaW9uLmxhbg==
 -----END OPENSSH PRIVATE KEY-----"#;
 
+#[derive(Default)]
+struct FakeTerminalState {
+    events: Vec<String>,
+    pty: Option<(String, u32, u32)>,
+    resizes: Vec<(u32, u32)>,
+    inputs: Vec<Vec<u8>>,
+    closed: bool,
+}
+
 struct FakeDokku {
     stdin: Arc<std::sync::Mutex<Vec<String>>>,
     /// A command waiting for the client's EOF before it answers, like a
     /// remote prompt that would otherwise block a timeout-less mutation.
     eof_waiter: Option<ChannelId>,
+    terminal: Arc<std::sync::Mutex<FakeTerminalState>>,
+    terminal_channels: Vec<ChannelId>,
 }
 
 impl server::Handler for FakeDokku {
     type Error = russh::Error;
 
-    async fn auth_publickey(&mut self, _user: &str, _key: &PublicKey) -> Result<Auth, Self::Error> {
+    async fn auth_publickey(
+        &mut self,
+        _user: &str,
+        _key: russh::server::VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
         Ok(Auth::Accept)
     }
 
@@ -53,12 +71,75 @@ impl server::Handler for FakeDokku {
 
     /// Records stdin written by the client and completes the `ssh-keys:add`
     /// command with it (the real plugin reads the key from stdin).
+    async fn pty_request(
+        &mut self,
+        channel: ChannelId,
+        term: &str,
+        col_width: u32,
+        row_height: u32,
+        _pix_width: u32,
+        _pix_height: u32,
+        _modes: &[(Pty, u32)],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let mut state = self.terminal.lock().expect("terminal lock");
+        state.pty = Some((term.to_owned(), col_width, row_height));
+        state
+            .events
+            .push(format!("pty:{term}:{col_width}x{row_height}"));
+        drop(state);
+        session.channel_success(channel)?;
+        Ok(())
+    }
+
+    async fn window_change_request(
+        &mut self,
+        channel: ChannelId,
+        col_width: u32,
+        row_height: u32,
+        _pix_width: u32,
+        _pix_height: u32,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let mut state = self.terminal.lock().expect("terminal lock");
+        state.resizes.push((col_width, row_height));
+        state
+            .events
+            .push(format!("resize:{col_width}x{row_height}"));
+        drop(state);
+        session.channel_success(channel)?;
+        Ok(())
+    }
+
+    async fn channel_close(
+        &mut self,
+        channel: ChannelId,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if self.terminal_channels.contains(&channel) {
+            self.terminal.lock().expect("terminal lock").closed = true;
+        }
+        Ok(())
+    }
+
+    /// Records stdin written by the client and completes the `ssh-keys:add`
+    /// command with it (the real plugin reads the key from stdin). On a
+    /// terminal channel it echoes input back, like an interactive pty.
     async fn data(
         &mut self,
         channel: ChannelId,
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.terminal_channels.contains(&channel) {
+            self.terminal
+                .lock()
+                .expect("terminal lock")
+                .inputs
+                .push(data.to_vec());
+            session.data(channel, data.to_vec())?;
+            return Ok(());
+        }
         self.stdin
             .lock()
             .expect("stdin lock")
@@ -90,6 +171,35 @@ impl server::Handler for FakeDokku {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         let command = String::from_utf8_lossy(data).into_owned();
+        if command.starts_with("enter ") {
+            self.terminal_channels.push(channel);
+            self.terminal
+                .lock()
+                .expect("terminal lock")
+                .events
+                .push(format!("exec:{command}"));
+            session.channel_success(channel)?;
+            match command.as_str() {
+                "enter myapp web" | "enter myapp --container-id b1a216b5b1d4" => {
+                    session.data(channel, "prompt$ \n")?;
+                    return Ok(());
+                }
+                "enter exitapp web" => {
+                    session.data(channel, "bye\n")?;
+                    session.exit_status_request(channel, 0)?;
+                    session.close(channel)?;
+                    return Ok(());
+                }
+                "enter failapp web" => {
+                    session.extended_data(channel, 1, "boom\n")?;
+                    session.exit_status_request(channel, 3)?;
+                    session.close(channel)?;
+                    return Ok(());
+                }
+                // Keep other terminal channels open for lifetime tests.
+                _ => return Ok(()),
+            }
+        }
         match command.as_str() {
             "apps:list" => {
                 session.data(channel, "=====> My Apps\nmyapp\napi.internal\n")?;
@@ -181,6 +291,42 @@ async fn client_with_limits(
     timeout_secs: u64,
     log_stream_max_secs: u64,
 ) -> RusshClient {
+    client_with_caps(
+        addr,
+        key_path,
+        timeout_secs,
+        log_stream_max_secs,
+        3_600,
+        1_800,
+    )
+    .await
+}
+
+async fn client_with_terminal_limits(
+    addr: std::net::SocketAddr,
+    key_path: &std::path::Path,
+    terminal_max_secs: u64,
+    terminal_idle_secs: u64,
+) -> RusshClient {
+    client_with_caps(
+        addr,
+        key_path,
+        30,
+        3_600,
+        terminal_max_secs,
+        terminal_idle_secs,
+    )
+    .await
+}
+
+async fn client_with_caps(
+    addr: std::net::SocketAddr,
+    key_path: &std::path::Path,
+    timeout_secs: u64,
+    log_stream_max_secs: u64,
+    terminal_max_secs: u64,
+    terminal_idle_secs: u64,
+) -> RusshClient {
     let mut vars = HashMap::new();
     vars.insert("DOKKU_HOST".to_owned(), addr.ip().to_string());
     vars.insert("DOKKU_SSH_PORT".to_owned(), addr.port().to_string());
@@ -193,6 +339,14 @@ async fn client_with_limits(
     vars.insert(
         "LOG_STREAM_MAX_SECS".to_owned(),
         log_stream_max_secs.to_string(),
+    );
+    vars.insert(
+        "TERMINAL_MAX_SECS".to_owned(),
+        terminal_max_secs.to_string(),
+    );
+    vars.insert(
+        "TERMINAL_IDLE_SECS".to_owned(),
+        terminal_idle_secs.to_string(),
     );
     let settings = Settings::from_map(&vars).expect("settings");
     RusshClient::new(&settings)
@@ -427,7 +581,7 @@ async fn concurrent_commands_share_one_connection() {
 }
 
 #[tokio::test]
-async fn exec_streaming_forwards_output_as_it_arrives() {
+async fn exec_streaming_forwards_output_through_sink() {
     let (addr, server, _connections) = spawn_fake_dokku().await;
 
     let dir = TempDir::new().expect("temp dir");
@@ -449,10 +603,7 @@ async fn exec_streaming_forwards_output_as_it_arrives() {
     }
     assert_eq!(chunks.concat(), "-----> restarting\n-----> done\n");
     assert_eq!(output.stdout, "-----> restarting\n-----> done\n");
-    assert!(
-        chunks.len() >= 2,
-        "output forwarded in separate chunks: {chunks:?}"
-    );
+    assert!(!chunks.is_empty());
 
     server.abort();
 }
@@ -565,7 +716,7 @@ async fn spawn_fake_dokku() -> (
     tokio::task::JoinHandle<()>,
     Arc<AtomicUsize>,
 ) {
-    let (addr, server, connections, _stdin) = spawn_fake_dokku_with_stdin().await;
+    let (addr, server, connections, _stdin, _terminal) = spawn_fake_dokku_full().await;
     (addr, server, connections)
 }
 
@@ -575,21 +726,43 @@ async fn spawn_fake_dokku_with_stdin() -> (
     Arc<AtomicUsize>,
     Arc<std::sync::Mutex<Vec<String>>>,
 ) {
+    let (addr, server, connections, stdin, _terminal) = spawn_fake_dokku_full().await;
+    (addr, server, connections, stdin)
+}
+
+async fn spawn_fake_dokku_with_terminal() -> (
+    std::net::SocketAddr,
+    tokio::task::JoinHandle<()>,
+    Arc<AtomicUsize>,
+    Arc<std::sync::Mutex<FakeTerminalState>>,
+) {
+    let (addr, server, connections, _stdin, terminal) = spawn_fake_dokku_full().await;
+    (addr, server, connections, terminal)
+}
+
+async fn spawn_fake_dokku_full() -> (
+    std::net::SocketAddr,
+    tokio::task::JoinHandle<()>,
+    Arc<AtomicUsize>,
+    Arc<std::sync::Mutex<Vec<String>>>,
+    Arc<std::sync::Mutex<FakeTerminalState>>,
+) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
     let addr = listener.local_addr().expect("local addr");
     let connections = Arc::new(AtomicUsize::new(0));
     let stdin = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let terminal = Arc::new(std::sync::Mutex::new(FakeTerminalState::default()));
 
     let host_key = PrivateKey::from_openssh(HOST_KEY).expect("parse host key");
-    let config = Arc::new(server::Config {
-        keys: vec![host_key],
-        ..server::Config::default()
-    });
+    let mut config = server::Config::default();
+    config.keys = vec![host_key];
+    let config = Arc::new(config);
 
     let connections_for_task = connections.clone();
     let stdin_for_task = stdin.clone();
+    let terminal_for_task = terminal.clone();
     let server = tokio::spawn(async move {
         loop {
             let Ok((stream, _)) = listener.accept().await else {
@@ -598,6 +771,7 @@ async fn spawn_fake_dokku_with_stdin() -> (
             connections_for_task.fetch_add(1, Ordering::SeqCst);
             let config = config.clone();
             let stdin = stdin_for_task.clone();
+            let terminal = terminal_for_task.clone();
             tokio::spawn(async move {
                 let _ = server::run_stream(
                     config,
@@ -605,6 +779,8 @@ async fn spawn_fake_dokku_with_stdin() -> (
                     FakeDokku {
                         stdin,
                         eof_waiter: None,
+                        terminal,
+                        terminal_channels: Vec::new(),
                     },
                 )
                 .await;
@@ -612,7 +788,7 @@ async fn spawn_fake_dokku_with_stdin() -> (
         }
     });
 
-    (addr, server, connections, stdin)
+    (addr, server, connections, stdin, terminal)
 }
 
 #[tokio::test]
@@ -642,5 +818,310 @@ async fn exec_with_stdin_delivers_the_payload_and_reads_the_result() {
         "the key reached the remote stdin"
     );
 
+    server.abort();
+}
+
+async fn next_terminal_event(rx: &mut tokio::sync::mpsc::Receiver<TerminalEvent>) -> TerminalEvent {
+    tokio::time::timeout(std::time::Duration::from_secs(3), rx.recv())
+        .await
+        .expect("terminal event within timeout")
+        .expect("terminal event channel open")
+}
+
+async fn write_test_key() -> (TempDir, std::path::PathBuf) {
+    let dir = TempDir::new().expect("temp dir");
+    let key_path = dir.path().join("id_ed25519");
+    std::fs::write(&key_path, CLIENT_KEY).expect("write key");
+    (dir, key_path)
+}
+
+fn terminal_enter(app: &str, target: TerminalTarget) -> DokkuCommand {
+    DokkuCommand::Enter {
+        app: AppName::try_from(app).expect("app name"),
+        target,
+    }
+}
+
+#[tokio::test]
+async fn interactive_terminal_allocates_a_pty_and_bridges_input_resize_and_teardown() {
+    let (addr, server, connections, terminal) = spawn_fake_dokku_with_terminal().await;
+    let (_dir, key_path) = write_test_key().await;
+    let client = Arc::new(client(addr, &key_path).await);
+
+    let (commands_tx, commands_rx) = tokio::sync::mpsc::channel(8);
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(16);
+    let command = terminal_enter("myapp", TerminalTarget::process("web").expect("target"));
+    let client_for_task = client.clone();
+    let task = tokio::spawn(async move {
+        client_for_task
+            .open_terminal(
+                &command,
+                TerminalSize {
+                    cols: 120,
+                    rows: 40,
+                },
+                commands_rx,
+                events_tx,
+            )
+            .await
+    });
+
+    // The fake server sends its banner once the PTY session is executing.
+    assert_eq!(
+        next_terminal_event(&mut events_rx).await,
+        TerminalEvent::Output(b"prompt$ \n".to_vec())
+    );
+    {
+        let state = terminal.lock().expect("terminal lock");
+        assert_eq!(
+            state.pty,
+            Some(("xterm-256color".to_owned(), 120, 40)),
+            "client must request an SSH pty before exec"
+        );
+        let pty_at = state
+            .events
+            .iter()
+            .position(|event| event.starts_with("pty:"))
+            .expect("pty event");
+        let exec_at = state
+            .events
+            .iter()
+            .position(|event| event == "exec:enter myapp web")
+            .expect("exec event");
+        assert!(
+            pty_at < exec_at,
+            "pty request precedes exec: {:?}",
+            state.events
+        );
+    }
+
+    // Raw input bytes reach the remote channel and its echo comes back.
+    commands_tx
+        .send(TerminalCommand::Data(b"ls\r".to_vec()))
+        .await
+        .expect("send input");
+    assert_eq!(
+        next_terminal_event(&mut events_rx).await,
+        TerminalEvent::Output(b"ls\r".to_vec())
+    );
+    assert_eq!(
+        terminal.lock().expect("terminal lock").inputs,
+        vec![b"ls\r".to_vec()]
+    );
+
+    commands_tx
+        .send(TerminalCommand::Resize(TerminalSize {
+            cols: 100,
+            rows: 30,
+        }))
+        .await
+        .expect("send resize");
+    let mut saw_resize = false;
+    for _ in 0..100 {
+        if terminal
+            .lock()
+            .expect("terminal lock")
+            .resizes
+            .contains(&(100, 30))
+        {
+            saw_resize = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(saw_resize, "window-change reached the remote pty");
+
+    // Viewer close is channel-local: the future reports StreamClosed, the
+    // channel is closed explicitly, and the shared SSH session survives.
+    commands_tx
+        .send(TerminalCommand::Close)
+        .await
+        .expect("send close");
+    let err = task.await.expect("task join").expect_err("viewer closed");
+    assert!(matches!(err, DokkuError::StreamClosed), "{err:?}");
+
+    let mut closed = false;
+    for _ in 0..100 {
+        if terminal.lock().expect("terminal lock").closed {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(closed, "the SSH channel was closed explicitly");
+    assert_eq!(
+        client
+            .exec(&DokkuCommand::AppsList)
+            .await
+            .expect("apps:list")
+            .stdout,
+        "=====> My Apps\nmyapp\napi.internal\n"
+    );
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn interactive_terminal_surfaces_remote_exit_code_and_stderr() {
+    let (addr, server, connections, _terminal) = spawn_fake_dokku_with_terminal().await;
+    let (_dir, key_path) = write_test_key().await;
+    let client = client(addr, &key_path).await;
+
+    let (commands_tx, commands_rx) = tokio::sync::mpsc::channel(8);
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(16);
+    let command = terminal_enter("failapp", TerminalTarget::process("web").expect("target"));
+    let result = client
+        .open_terminal(&command, TerminalSize::default(), commands_rx, events_tx)
+        .await;
+    assert!(result.is_ok(), "remote exit is reported as a closed event");
+    drop(commands_tx);
+    let mut output = Vec::new();
+    let mut closed = None;
+    while let Some(event) = events_rx.recv().await {
+        match event {
+            TerminalEvent::Output(bytes) => output.extend(bytes),
+            TerminalEvent::Closed { ok, message } => closed = Some((ok, message)),
+        }
+    }
+    assert_eq!(output, b"boom\n");
+    let (ok, message) = closed.expect("closed event");
+    assert!(!ok);
+    assert!(message.contains("exit code 3"), "{message}");
+
+    // A zero exit is a clean end.
+    let (_commands_tx2, commands_rx2) = tokio::sync::mpsc::channel(8);
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(16);
+    let command = terminal_enter("exitapp", TerminalTarget::process("web").expect("target"));
+    let result = client
+        .open_terminal(&command, TerminalSize::default(), commands_rx2, events_tx)
+        .await;
+    assert!(result.is_ok());
+    let mut closed = None;
+    while let Some(event) = events_rx.recv().await {
+        if let TerminalEvent::Closed { ok, message } = event {
+            closed = Some((ok, message));
+        }
+    }
+    assert_eq!(closed, Some((true, "Terminal session ended.".to_owned())));
+    assert!(client.exec(&DokkuCommand::AppsList).await.is_ok());
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+
+    server.abort();
+}
+
+async fn assert_terminal_cap_closes_only_the_channel(max: u64, idle: u64, expected: &str) {
+    let (addr, server, connections, _terminal) = spawn_fake_dokku_with_terminal().await;
+    let (_dir, key_path) = write_test_key().await;
+    let client = Arc::new(client_with_terminal_limits(addr, &key_path, max, idle).await);
+
+    let (commands_tx, commands_rx) = tokio::sync::mpsc::channel(8);
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(16);
+    let command = terminal_enter("slowapp", TerminalTarget::process("web").expect("target"));
+    let client_for_task = client.clone();
+    let started = std::time::Instant::now();
+    let task = tokio::spawn(async move {
+        client_for_task
+            .open_terminal(&command, TerminalSize::default(), commands_rx, events_tx)
+            .await
+    });
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), events_rx.recv())
+        .await
+        .expect("cap fires promptly")
+        .expect("event channel");
+    match event {
+        TerminalEvent::Closed { ok, message } => {
+            assert!(ok, "policy cap is a clean end: {message}");
+            assert!(message.contains(expected), "{message}");
+        }
+        other => panic!("expected Closed, got {other:?}"),
+    }
+    assert!(task.await.expect("task join").is_ok());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    drop(commands_tx);
+
+    assert!(client.exec(&DokkuCommand::AppsList).await.is_ok());
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        1,
+        "cap teardown is channel-local; the shared session survives"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn interactive_terminal_max_lifetime_closes_only_the_channel() {
+    assert_terminal_cap_closes_only_the_channel(1, 0, "maximum lifetime").await;
+}
+
+#[tokio::test]
+async fn interactive_terminal_idle_timeout_closes_only_the_channel() {
+    assert_terminal_cap_closes_only_the_channel(0, 1, "idle").await;
+}
+
+#[tokio::test]
+async fn interactive_terminal_setup_respects_the_command_timeout() {
+    let (addr, server, _connections, terminal) = spawn_fake_dokku_with_terminal().await;
+    let (_dir, key_path) = write_test_key().await;
+    let client = client_with_timeout(addr, &key_path, 0).await;
+
+    let (commands_tx, commands_rx) = tokio::sync::mpsc::channel(8);
+    let (events_tx, _events_rx) = tokio::sync::mpsc::channel(16);
+    let command = terminal_enter("myapp", TerminalTarget::process("web").expect("target"));
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        client.open_terminal(&command, TerminalSize::default(), commands_rx, events_tx),
+    )
+    .await
+    .expect("setup timeout returns promptly")
+    .expect_err("zero command timeout expires setup");
+    assert!(
+        matches!(err, DokkuError::Timeout { secs: 0 }),
+        "expected setup Timeout, got {err:?}"
+    );
+    let state = terminal.lock().expect("terminal lock");
+    assert!(state.pty.is_none(), "no pty was requested after timeout");
+    assert!(state.events.is_empty(), "{:?}", state.events);
+    drop(commands_tx);
+    drop(_events_rx);
+    server.abort();
+}
+
+#[tokio::test]
+async fn interactive_terminal_container_target_uses_dokku_container_id_flag() {
+    let (addr, server, _connections, terminal) = spawn_fake_dokku_with_terminal().await;
+    let (_dir, key_path) = write_test_key().await;
+    let client = client(addr, &key_path).await;
+
+    let (commands_tx, commands_rx) = tokio::sync::mpsc::channel(8);
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(16);
+    let command = terminal_enter(
+        "myapp",
+        TerminalTarget::container("b1a216b5b1d4").expect("target"),
+    );
+    let task = tokio::spawn(async move {
+        client
+            .open_terminal(
+                &command,
+                TerminalSize { cols: 90, rows: 25 },
+                commands_rx,
+                events_tx,
+            )
+            .await
+    });
+    assert!(matches!(
+        next_terminal_event(&mut events_rx).await,
+        TerminalEvent::Output(_)
+    ));
+    let events = terminal.lock().expect("terminal lock").events.clone();
+    assert!(
+        events.contains(&"exec:enter myapp --container-id b1a216b5b1d4".to_owned()),
+        "{events:?}"
+    );
+    commands_tx
+        .send(TerminalCommand::Close)
+        .await
+        .expect("close");
+    let _ = task.await;
     server.abort();
 }

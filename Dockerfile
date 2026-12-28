@@ -1,5 +1,8 @@
-FROM rust:1-bookworm AS chef
-RUN cargo install cargo-chef --locked
+FROM rust:1.100.1-trixie AS chef
+ARG RUST_VERSION=1.101.0
+RUN rustup toolchain install "${RUST_VERSION}" --profile minimal \
+    && rustup default "${RUST_VERSION}"
+RUN cargo install cargo-chef --version 0.1.79 --locked
 
 FROM chef AS plan
 WORKDIR /app
@@ -14,7 +17,7 @@ RUN cargo chef cook --release --recipe-path recipe.json
 COPY . .
 RUN cargo build --release --bin dokku-ui
 
-ARG TAILWIND_VERSION=v4.3.3
+ARG TAILWIND_VERSION=v4.3.5
 RUN set -eux; \
     case "$(uname -m)" in \
       aarch64) TAILWIND_ARCH=linux-arm64 ;; \
@@ -25,7 +28,7 @@ RUN set -eux; \
     chmod +x /usr/local/bin/tailwindcss
 RUN tailwindcss -i assets/input.css -o static/css/app.css --minify
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 \
     && rm -rf /var/lib/apt/lists/*

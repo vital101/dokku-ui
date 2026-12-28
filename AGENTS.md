@@ -37,7 +37,7 @@ Why not bare `cargo test`: `static/css/app.css` is a generated, gitignored artif
 - Service (postgres/mysql/redis/mongo) and storage/volume pages reuse the app-tab pattern: instant shell + HTMX partials + the streamed run modal. Handlers: `src/web/services.rs`, `src/web/volumes.rs`; shared run/fragment plumbing: `src/web/fragments.rs`, `src/web/runs.rs`.
 - Deploy (`src/web/deploy.rs`) and TLS (`src/web/tls.rs`) are app tabs too. Deploy covers the SSH push URL, `git:report` summary, deploy-branch `git:set`, the three deploy jobs (`git:sync`/`git:from-image`/`git:from-archive`), the GitHub webhook card + secret reveal, and a lazy `logs:failed` card. Pure git validators/redaction fragments live in `src/domain/git.rs`; the webhook HMAC/repo/branch predicates in `src/domain/webhook.rs`. The "deploy from *" cards are pit-of-success shaped: each is a dropdown of known-good sources (webhook repo, current `git:source-image`, then `app_deploy_sources` rows) pre-selected, with an "Other…" free-text escape hatch; credentialed values submit a keyed `known:`/`webhook` sentinel (HMAC-SHA256 over kind+value with `SECRET_KEY`) that resolves server-side, so URL credentials never round-trip through the browser. Every deploy-from POST is two-step: without `confirmed=on` the endpoint renders a confirm card (exact `to_commands()` argv, credentials masked, plus warnings) that re-posts with `confirmed=on`. Archive URLs are https-only; mutable image tags (untagged/`:latest`) require an `ack_mutable` checkbox. Migration `0016` adds `app_deploy_sources` (kind/value/last_ok/used_at, recorded at enqueue and flipped by the executor) and `app_deploy_health`; after a successful deploy-from run the executor polls `ps:report` (`DEPLOY_HEALTH_SETTLE_SECS`/`INTERVAL_SECS`/`ATTEMPTS`, `0` attempts disables) and the Deploy tab shows an unhealthy banner with a rollback button (`POST /apps/{name}/deploy/rollback`, operation `git.rollback`) that re-deploys the previous `last_ok` source of the same kind. Rows are cleaned up on app destroy. TLS renders `letsencrypt:list`/`active`, enable/disable/revoke/cleanup, the server-wide cron toggle with its probed state, and a `certs:report` card; every letsencrypt command is `Requirement::Plugin("letsencrypt")`-gated so the tab explains itself when the plugin is absent. Destructive/unadvised TLS actions (disable/revoke/cleanup, cron-job remove) open a confirmation modal first (`GET /apps/{name}/tls/partials/confirm/{action}`, no-JS fallback `/apps/{name}/tls/confirm/{action}`) and the POST endpoints are unchanged; action buttons carry pure-CSS `data-tooltip` hover help (`assets/input.css`).
 - **The GitHub webhook receiver is the only unauthenticated non-auth route** (`POST /webhooks/github/{app}`, allowlisted via the `/webhooks/` prefix in `auth_middleware`). It must keep its raw-body 256 KiB cap, constant-time HMAC-SHA256 check (`ring` direct dep + `subtle`), host-aware repo matching, and 404 for unknown/disabled apps. Deliveries enqueue through `fragments::enqueue_action_run_as` with the `github-webhook` system actor (`user_id: None`), and the webhook secret plus any remote-URL credentials go into `JobPayload.redactions`.
-- **Multi-container safe by design**: every piece of request-path state lives in SQLite, shared by all containers through the same host mount. Action runs persist to `action_runs`/`action_run_lines` (`src/storage/runs.rs`); run ids are random 64-hex tokens (`auth::csrf::generate_token`), and the SSE route (`src/web/runs.rs`) polls the DB with a 25→400ms backoff instead of a tokio watch, so any process can stream any run. The dashboard snapshot is published to a singleton `snapshots` row (`src/storage/snapshots.rs` + `src/dokku/snapshot.rs`); per-app patches run under a short `BEGIN IMMEDIATE` read-modify-write so concurrent patches from different processes never lose an update, a full refresh yields to a patch that lands while its SSH build is running (the row carries a millisecond `updated_at` marker), and a cold-starting container serves the row with zero SSH. Finished runs are pruned 300s after finishing; runs whose owner died are swept to a failed outcome after 600s without output or a heartbeat — the run task heartbeats every 60s, so a silent long build is never mistaken for dead (`RETAIN_FINISHED_SECS`/`ORPHAN_AFTER_SECS`). `ps:scale web=N` is supported — see `tests/horizontal.rs`.
+- **Multi-container safe by design**: every piece of request-path state lives in SQLite, shared by all containers through the same host mount. Action runs persist to `action_runs`/`action_run_lines` (`src/storage/runs.rs`); run ids are random 64-hex tokens (`auth::csrf::generate_token`), and the SSE route (`src/web/runs.rs`) polls the DB with a 25→400ms backoff instead of a tokio watch, so any process can stream any run. The dashboard snapshot is published to a singleton `snapshots` row (`src/storage/snapshots.rs` + `src/dokku/snapshot.rs`); per-app patches run under a short `BEGIN IMMEDIATE` read-modify-write so concurrent patches from different processes never lose an update, a full refresh yields to a patch that lands while its SSH build is running (the row carries a millisecond `updated_at` marker), and a cold-starting container serves the row with zero SSH. Finished runs are pruned 300s after finishing; runs whose owner died are swept to a failed outcome after 600s without output or a heartbeat — the run task heartbeats every 60s, so a silent long build is never mistaken for dead (`RETAIN_FINISHED_SECS`/`ORPHAN_AFTER_SECS`). `ps:scale web=N` is supported — see `tests/horizontal.rs`. `SqliteSessionStore` keeps session rows in the legacy actix-session 0.11 string-encoded JSON shape, converting typed JSON values at the store boundary, so old and new containers can share sessions during a rolling deployment.
 - Askama compile-time templates — template errors surface at compile time, not at request time.
 
 ## Dokku-integration invariants (don't "fix" these)
@@ -58,7 +58,7 @@ Why not bare `cargo test`: `static/css/app.css` is a generated, gitignored artif
 
 ## Conventions
 
-- Rust 2024 edition, MSRV 1.94 (raised from 1.85 at public launch: sqlx 0.9 already required 1.94 — verified the old lock fails `cargo +1.85 check`). `thiserror` enums; `anyhow` never crosses the web boundary; no `unwrap`/`expect` outside `main` and tests.
+- Rust 2024 edition, MSRV 1.95 (raised from 1.85 at public launch because sqlx 0.9 required 1.94; the 2026-12 dependency refresh added lock_api/parking_lot 0.5, which require 1.95 — verified with `cargo +1.95 check --locked`). `thiserror` enums; `anyhow` never crosses the web boundary; no `unwrap`/`expect` outside `main` and tests.
 - Tailwind v4 standalone CLI (no `tailwind.config.js`); `@source` directives in `assets/input.css` scan `templates/` and `src/`, so Tailwind classes built as Rust strings are picked up.
 - TDD is the working style; definition of done = tests green, `make lint` clean, `make coverage-gate` ≥ 90%.
 - Dev state lives in gitignored `dev-data/` (SQLite DB, SSH key, known_hosts); settings default to it (`src/settings.rs`). `SECRET_KEY` default is a committed dev value — never reuse it for prod.
@@ -118,7 +118,34 @@ Why not bare `cargo test`: `static/css/app.css` is a generated, gitignored artif
   `run_command`).
 
 ## P4 increments (landed — invariants to keep)
-
+- **Interactive app terminals** (`web::terminal`, `domain/terminal.rs`,
+  `storage/terminal_tickets.rs`, migration `0019`, `static/js/terminal.js`,
+  `static/vendor/xterm/`): Processes-tab large modal only (deliberately not
+  a full-page route). Every `/apps/{name}/terminal…` path requires
+  `ManageApps` in `permission_for` (even GET modal/ws), and a fresh re-auth
+  window; a missing window renders the reauth partial inside the modal and
+  its htmx success uses `HX-Redirect` to `/apps/{name}/processes?open_terminal=…`
+  so the Processes page auto-opens the modal again. A CSRF-protected
+  `POST /apps/{name}/terminal/ticket` mints a single-use 30s ticket in
+  shared SQLite (`DELETE … RETURNING`, cross-container safe); the WS
+  `/apps/{name}/terminal/ws` checks ticket owner/app + Origin (Host or
+  instance `public_url`) before bridging raw binary terminal bytes and JSON
+  text controls (`resize` in, `ended` out). `DokkuCommand::Enter` targets a
+  validated process type or 12–64 lowercase-hex container id; `RusshClient`
+  must use `DokkuClient::open_terminal` with `request_pty("xterm-256color")`
+  and `exec` **without sending EOF** (the normal one-shot `exec` path sends
+  EOF and exits the shell). Lifetime/idle timers live in the SSH task; a
+  viewer disconnect, idle/max cap, or remote exit closes only the channel
+  and never the shared session. Audit runs are `app.enter` (start/finish
+  lines, 60s heartbeat); terminal input/output is never persisted. The
+  Processes page is the only route with the scoped CSP
+  `style-src 'self' 'unsafe-inline'` + explicit `ws://<host> wss://<host>`
+  (xterm injects style nodes; `headers_for` stays strict everywhere else).
+  `static/js/palette.js` ignores Ctrl/Cmd+K when focus is inside `.xterm`.
+  Settings: `TERMINAL_ENABLED` (default true), `TERMINAL_MAX_SECS` (3600,
+  0 disables), `TERMINAL_IDLE_SECS` (1800, 0 disables). Vendored
+  `@xterm/xterm` 6.0.0 + `@xterm/addon-fit` 0.11.0 are listed in
+  `THIRD_PARTY_NOTICES.md`.
 - **Ports tab** (`src/web/ports.rs`): `ports:report/add/set/remove/clear` + read-only `proxy:report`, source-verified against dokku `v0.38.4` (`plugins/ports|proxy`). Mappings validate quote/whitespace-free (`src/domain/port.rs`) and re-validate at job rehydration. Fixtures are synthetic/source-verified until a host capture.
 - **Scheduler selection** (Build tab): only `selected` (`scheduler:set <app> selected [value]`, blank clears) — 0.38.4 has no per-scheduler property namespaces. Offer `k3s`/`null` only when `plugin:list` reports `scheduler-k3s`/`scheduler-null` installed.
 - **App-wide cron toggles** fan out one `CronSuspend`/`CronResume` per matching task (0.38.4 requires a task id; there is no app-wide command).

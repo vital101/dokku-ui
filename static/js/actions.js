@@ -33,6 +33,7 @@
     if (o) {
       o.removeAttribute("data-open");
       o.removeAttribute("data-run-open");
+      o.removeAttribute("data-terminal-open");
     }
     var c = modalContent();
     if (c) c.innerHTML = "";
@@ -42,6 +43,7 @@
     // server-side (persisted job) and the toast tray tracks its outcome.
     stopRun();
     clearBusy();
+    window.dispatchEvent(new CustomEvent("modal:closed"));
   }
 
   function setBusy(button) {
@@ -148,9 +150,12 @@
     if (!target || target.id !== "modal-content") return;
     var o = overlay();
     var run = target.querySelector("[data-run]");
+    var terminal = target.querySelector("[data-terminal-panel]");
     if (o) {
       if (run) o.setAttribute("data-run-open", "");
       else o.removeAttribute("data-run-open");
+      if (terminal) o.setAttribute("data-terminal-open", "");
+      else o.removeAttribute("data-terminal-open");
     }
     openModal();
     if (run) {
@@ -186,6 +191,9 @@
 
   document.addEventListener("keydown", function (event) {
     var o = overlay();
+    // Escape belongs to the terminal (vim, less, readline cancel), not to
+    // the modal close shortcut, while focus is inside xterm.
+    if (event.target && event.target.closest && event.target.closest(".xterm")) return;
     if (event.key === "Escape" && o && o.hasAttribute("data-open")) {
       closeModal();
     }

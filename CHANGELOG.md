@@ -9,6 +9,34 @@ patch releases are fixes. See [`docs/releasing.md`](docs/releasing.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Interactive app terminals** (Processes tab): an "Open terminal" button on
+  running containers (and "Enter" on running process types) opens a large
+  modal running xterm.js over a ticket-gated WebSocket. The server allocates
+  an SSH PTY and runs `dokku enter <app> [<process-type> | --container-id
+  <id>]` via the shared SSH connection, bridging raw bytes and resize
+  controls (window-change) with server-side ping/pong, idle/max-lifetime
+  caps, and channel-local teardown. Access requires `ManageApps` and a valid
+  re-authentication window (the modal hosts the reauth form and reopens
+  after verification); ticket minting is CSRF-protected with single-use
+  30-second tickets in shared SQLite, and WS handshakes validate the ticket
+  owner/app plus Origin. Sessions are audited as `app.enter` runs (input and
+  output are never persisted). Controlled by `TERMINAL_ENABLED` (default
+  on), `TERMINAL_MAX_SECS` (default 3600), and `TERMINAL_IDLE_SECS`
+  (default 1800). xterm.js/addon-fit are vendored under
+  `static/vendor/xterm/`; the Processes page gets a route-scoped CSP style
+  allowance and explicit WebSocket origins.
+
+### Changed
+
+- Refreshed the toolchain and dependency set: Rust 1.101.0 in the build/dev
+  images (MSRV 1.95), Debian trixie base images, actix-web/files/session,
+  reqwest 0.13, russh 0.67, rand 0.10, sqlx 0.9.1, Tailwind 4.3.5, current
+  GitHub Actions majors, and a fresh `Cargo.lock`. Session rows keep the
+  legacy string-encoded shape so rolling deployments stay compatible, and
+  three resolved cargo-deny advisory exceptions were removed.
+
 ## [0.1.0] - 2026-12-14
 
 First public release. Backfilled from the pre-publication history

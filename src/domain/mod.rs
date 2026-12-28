@@ -29,6 +29,7 @@ pub mod service_plugin;
 pub mod service_upgrade;
 pub mod ssh_key;
 pub mod storage_entry;
+pub mod terminal;
 pub mod tls;
 pub mod types;
 pub mod webhook;
@@ -88,3 +89,8 @@ pub use service_plugin::{
 pub use service_upgrade::{ServiceUpgradeOptions, ServiceUpgradeOptionsError};
 pub use ssh_key::{is_valid_public_key, is_valid_ssh_key_name};
 pub use storage_entry::{StorageEntryName, StorageEntryNameError, is_valid_volume_container_path};
+pub use terminal::{
+    ContainerId, TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_MAX_DIM, TERMINAL_MIN_DIM,
+    TERMINAL_TICKET_TTL_SECS, TerminalSize, TerminalTarget, TerminalTargetError,
+    is_terminal_page_path, is_terminal_path, is_valid_terminal_ticket,
+};

@@ -1,10 +1,13 @@
-FROM rust:1-bookworm
+FROM rust:1.100.1-trixie
 
-ARG TAILWIND_VERSION=v4.3.3
+ARG RUST_VERSION=1.101.0
+ARG TAILWIND_VERSION=v4.3.5
 
-RUN rustup component add llvm-tools-preview rustfmt clippy \
-    && cargo install cargo-llvm-cov --locked \
-    && cargo install bacon --locked
+RUN rustup toolchain install "${RUST_VERSION}" --profile minimal \
+      --component llvm-tools-preview --component rustfmt --component clippy \
+    && rustup default "${RUST_VERSION}" \
+    && cargo install cargo-llvm-cov --version 0.9.4 --locked \
+    && cargo install bacon --version 3.27.0 --locked
 
 RUN set -eux; \
     case "$(uname -m)" in \

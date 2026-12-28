@@ -48,6 +48,23 @@
   display: flex;
 }
 
+/* Interactive terminal modal (Processes tab): deliberately large but not
+   near-fullscreen like run mode, so the page stays visible behind it.
+   xterm.js injects its own <style> nodes; the terminal modal route gets a
+   scoped style-src 'unsafe-inline' allowance for that. */
+[data-modal-overlay][data-terminal-open] [data-modal-card] {
+  max-width: 64rem;
+}
+[data-modal-overlay][data-terminal-open] [data-modal-body] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+[data-terminal-mount] .xterm {
+  height: 100%;
+  padding: 0.5rem;
+}
+
 /* Run mode: a near-fullscreen output window with a scrolling log that fills
    the remaining space (set by actions.js when the swapped content has a run). */
 [data-modal-overlay][data-run-open] [data-modal-card] {

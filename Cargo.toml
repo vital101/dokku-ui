@@ -2,23 +2,25 @@
 name = "dokku-ui"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.95"
 description = "Server-rendered management UI for Dokku"
 license = "MIT"
 
 [dependencies]
-actix-files = "0.6"
-actix-session = "0.11"
+actix-files = "0.7"
+actix-session = "0.12"
 actix-web = "4"
+actix-ws = "0.5"
 anyhow = "1"
 argon2 = "0.6"
 askama = "0.16"
 async-trait = "0.1"
 futures-util = "0.3"
-rand = "0.9"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
 ring = "0.17"
-russh = { version = "0.63", default-features = false, features = ["ring", "rsa", "flate2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+russh = { version = "0.67", default-features = false, features = ["ring", "rsa", "flate2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "0.7"
@@ -33,3 +35,4 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 [dev-dependencies]
 actix-http = "3"
 tempfile = "3"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }

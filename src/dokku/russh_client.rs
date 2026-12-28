@@ -9,9 +9,10 @@ use russh::keys::{PublicKeyOrCertificate, decode_secret_key, key::PrivateKeyWith
 use russh::{ChannelMsg, Disconnect};
 
 use crate::domain::command::{CommandTimeout, DokkuCommand};
+use crate::domain::terminal::TerminalSize;
 use crate::settings::Settings;
 
-use super::client::{DokkuClient, DokkuError, DokkuOutput};
+use super::client::{DokkuClient, DokkuError, DokkuOutput, TerminalCommand, TerminalEvent};
 
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often a streaming channel checks whether its viewer dropped.
@@ -34,17 +35,19 @@ pub struct RusshClient {
     timeout: Duration,
     /// Hard cap for viewer-driven live-log tails; `None` disables it.
     log_stream_max: Option<Duration>,
+    /// Hard cap for interactive terminal sessions; `None` disables it.
+    terminal_max: Option<Duration>,
+    /// Idle timeout for interactive terminal sessions; `None` disables it.
+    terminal_idle: Option<Duration>,
     session: tokio::sync::Mutex<Option<Session>>,
     root_session: tokio::sync::Mutex<Option<Session>>,
 }
 
 impl RusshClient {
     pub fn new(settings: &Settings) -> Self {
-        let config = client::Config {
-            nodelay: true,
-            keepalive_interval: Some(Duration::from_secs(30)),
-            ..client::Config::default()
-        };
+        let mut config = client::Config::default();
+        config.nodelay = true;
+        config.keepalive_interval = Some(Duration::from_secs(30));
         Self {
             config: Arc::new(config),
             host: settings.dokku_host.clone(),
@@ -63,6 +66,10 @@ impl RusshClient {
             timeout: Duration::from_secs(settings.command_timeout_secs),
             log_stream_max: (settings.log_stream_max_secs > 0)
                 .then(|| Duration::from_secs(settings.log_stream_max_secs)),
+            terminal_max: (settings.terminal_max_secs > 0)
+                .then(|| Duration::from_secs(settings.terminal_max_secs)),
+            terminal_idle: (settings.terminal_idle_secs > 0)
+                .then(|| Duration::from_secs(settings.terminal_idle_secs)),
             session: tokio::sync::Mutex::new(None),
             root_session: tokio::sync::Mutex::new(None),
         }
@@ -304,6 +311,265 @@ impl RusshClient {
         .await;
     }
 
+    /// Opens an SSH PTY, runs the remote `dokku enter` command, and bridges
+    /// browser commands/events until the shell exits, the viewer closes, or a
+    /// lifetime cap fires. The shared SSH session is never torn down for a
+    /// viewer disconnect; only the terminal channel is closed.
+    async fn run_terminal(
+        &self,
+        command: &DokkuCommand,
+        initial_size: TerminalSize,
+        mut commands: tokio::sync::mpsc::Receiver<TerminalCommand>,
+        events: tokio::sync::mpsc::Sender<TerminalEvent>,
+    ) -> Result<(), DokkuError> {
+        let use_root = self.use_root_session(command);
+        let remote = remote_command(&command.argv(), use_root);
+        // Unlike the long-lived shell, connect/channel/PTY setup must not
+        // hang forever on an unreachable host: bound it like every read
+        // command (`COMMAND_TIMEOUT_SECS`).
+        let setup = async {
+            let mut session = self.session_handle(use_root).await?;
+            let channel = match session.channel_open_session().await {
+                Ok(channel) => channel,
+                Err(_) => {
+                    self.invalidate_if_current(use_root, &session).await;
+                    session = self.session_handle(use_root).await?;
+                    session
+                        .channel_open_session()
+                        .await
+                        .map_err(|err| DokkuError::Connect(err.to_string()))?
+                }
+            };
+
+            if let Err(err) = channel
+                .request_pty(
+                    true,
+                    "xterm-256color",
+                    u32::from(initial_size.cols),
+                    u32::from(initial_size.rows),
+                    0,
+                    0,
+                    &[],
+                )
+                .await
+            {
+                self.invalidate_if_current(use_root, &session).await;
+                return Err(DokkuError::Connect(err.to_string()));
+            }
+            if let Err(err) = channel.exec(true, remote).await {
+                self.invalidate_if_current(use_root, &session).await;
+                return Err(DokkuError::Connect(err.to_string()));
+            }
+            Ok((session, channel))
+        };
+        let (session, channel) = match tokio::time::timeout(self.timeout, setup).await {
+            Ok(result) => result?,
+            Err(_) => {
+                self.invalidate_session(use_root).await;
+                return Err(DokkuError::Timeout {
+                    secs: self.timeout.as_secs(),
+                });
+            }
+        };
+
+        let (mut read, write) = channel.split();
+        let started = tokio::time::Instant::now();
+        let mut last_activity = started;
+        let mut exit_code: Option<u32> = None;
+
+        loop {
+            let deadline = self.terminal_deadline(started, last_activity);
+            tokio::select! {
+                msg = read.wait() => match msg {
+                    Some(ChannelMsg::Data { data }) => {
+                        last_activity = tokio::time::Instant::now();
+                        let deadline = self.terminal_deadline(started, last_activity);
+                        match with_deadline(
+                            deadline,
+                            events.send(TerminalEvent::Output(data.to_vec())),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            Ok(Err(_)) => {
+                                let _ = write.close().await;
+                                return Err(DokkuError::StreamClosed);
+                            }
+                            Err(()) => {
+                                return self
+                                    .finish_terminal_for_cap(
+                                        async { let _ = write.close().await; },
+                                        &events,
+                                        started,
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                    Some(ChannelMsg::ExtendedData { data, .. }) => {
+                        last_activity = tokio::time::Instant::now();
+                        let deadline = self.terminal_deadline(started, last_activity);
+                        match with_deadline(
+                            deadline,
+                            events.send(TerminalEvent::Output(data.to_vec())),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            Ok(Err(_)) => {
+                                let _ = write.close().await;
+                                return Err(DokkuError::StreamClosed);
+                            }
+                            Err(()) => {
+                                return self
+                                    .finish_terminal_for_cap(
+                                        async { let _ = write.close().await; },
+                                        &events,
+                                        started,
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                    Some(ChannelMsg::ExitStatus { exit_status }) => {
+                        exit_code = Some(exit_status);
+                    }
+                    Some(_) => {}
+                    None => break,
+                },
+                cmd = commands.recv() => match cmd {
+                    Some(TerminalCommand::Data(data)) => {
+                        last_activity = tokio::time::Instant::now();
+                        let deadline = self.terminal_deadline(started, last_activity);
+                        match with_deadline(deadline, write.data_bytes(data)).await {
+                            Ok(Ok(())) => {}
+                            Ok(Err(err)) => {
+                                let _ = write.close().await;
+                                return Err(DokkuError::Connect(err.to_string()));
+                            }
+                            Err(()) => {
+                                return self
+                                    .finish_terminal_for_cap(
+                                        async { let _ = write.close().await; },
+                                        &events,
+                                        started,
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                    Some(TerminalCommand::Resize(size)) => {
+                        last_activity = tokio::time::Instant::now();
+                        let deadline = self.terminal_deadline(started, last_activity);
+                        match with_deadline(
+                            deadline,
+                            write.window_change(
+                                u32::from(size.cols),
+                                u32::from(size.rows),
+                                0,
+                                0,
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            Ok(Err(err)) => {
+                                let _ = write.close().await;
+                                return Err(DokkuError::Connect(err.to_string()));
+                            }
+                            Err(()) => {
+                                return self
+                                    .finish_terminal_for_cap(
+                                        async { let _ = write.close().await; },
+                                        &events,
+                                        started,
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+                    Some(TerminalCommand::Close) | None => {
+                        let _ = write.close().await;
+                        return Err(DokkuError::StreamClosed);
+                    }
+                },
+                () = sleep_until_optional(deadline) => {
+                    return self
+                        .finish_terminal_for_cap(
+                            async { let _ = write.close().await; },
+                            &events,
+                            started,
+                        )
+                        .await;
+                }
+            }
+        }
+
+        if session.is_closed() {
+            self.invalidate_if_current(use_root, &session).await;
+            return Err(DokkuError::Connect(
+                "SSH session closed during the terminal session".to_owned(),
+            ));
+        }
+
+        let (ok, message) = match exit_code {
+            Some(0) | None => (true, "Terminal session ended.".to_owned()),
+            Some(code) => (false, format!("Terminal session ended (exit code {code}).")),
+        };
+        // The remote side is already gone; never block indefinitely on a
+        // stalled viewer when delivering the final event.
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            events.send(TerminalEvent::Closed { ok, message }),
+        )
+        .await;
+        Ok(())
+    }
+
+    fn terminal_deadline(
+        &self,
+        started: tokio::time::Instant,
+        last_activity: tokio::time::Instant,
+    ) -> Option<tokio::time::Instant> {
+        let max_deadline = self.terminal_max.map(|max| started + max);
+        let idle_deadline = self.terminal_idle.map(|idle| last_activity + idle);
+        match (max_deadline, idle_deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Closes the remote channel immediately on a cap, then makes a bounded
+    /// best-effort attempt to deliver the terminal event. Called from paths
+    /// where an awaited send/write itself timed out, so it must never block.
+    async fn finish_terminal_for_cap<F>(
+        &self,
+        close: F,
+        events: &tokio::sync::mpsc::Sender<TerminalEvent>,
+        started: tokio::time::Instant,
+    ) -> Result<(), DokkuError>
+    where
+        F: std::future::Future<Output = ()> + Send,
+    {
+        let message = if self
+            .terminal_max
+            .is_some_and(|max| started.elapsed() >= max)
+        {
+            tracing::info!("terminal session reached its maximum lifetime; closing channel");
+            "Terminal session reached its maximum lifetime.".to_owned()
+        } else {
+            tracing::info!("terminal session idle timeout; closing channel");
+            "Terminal session ended after being idle.".to_owned()
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), close).await;
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            events.send(TerminalEvent::Closed { ok: true, message }),
+        )
+        .await;
+        Ok(())
+    }
+
     async fn invalidate_session(&self, root: bool) {
         if let Some(session) = self.session_slot(root).lock().await.take() {
             Self::close_session(session).await;
@@ -465,6 +731,40 @@ impl DokkuClient for RusshClient {
     ) -> Result<DokkuOutput, DokkuError> {
         self.execute(command, Some(sink), None).await
     }
+
+    async fn open_terminal(
+        &self,
+        command: &DokkuCommand,
+        initial_size: TerminalSize,
+        commands: tokio::sync::mpsc::Receiver<TerminalCommand>,
+        events: tokio::sync::mpsc::Sender<TerminalEvent>,
+    ) -> Result<(), DokkuError> {
+        self.run_terminal(command, initial_size, commands, events)
+            .await
+    }
+}
+
+/// Waits until `deadline`, or forever when no cap is configured, so the same
+/// `select!` arm serves both capped and uncapped sessions.
+async fn sleep_until_optional(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+/// Awaits `future`, bounded by a session deadline when one is configured, so
+/// a stalled browser/backend cannot suspend the terminal's cap timers.
+async fn with_deadline<F: std::future::Future>(
+    deadline: Option<tokio::time::Instant>,
+    future: F,
+) -> Result<F::Output, ()> {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, future)
+            .await
+            .map_err(|_| ()),
+        None => Ok(future.await),
+    }
 }
 
 struct HostKeyHandler {
@@ -504,6 +804,17 @@ impl client::Handler for HostKeyHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn with_deadline_bounds_pending_work() {
+        let expired = Some(tokio::time::Instant::now() + Duration::from_millis(10));
+        let result: Result<(), ()> = with_deadline(expired, std::future::pending::<()>()).await;
+        assert_eq!(result, Err(()));
+
+        let future_deadline = Some(tokio::time::Instant::now() + Duration::from_secs(1));
+        assert_eq!(with_deadline(future_deadline, async { 7 }).await, Ok(7));
+        assert_eq!(with_deadline(None, async { 9 }).await, Ok(9));
+    }
 
     #[test]
     fn handle_is_sync() {

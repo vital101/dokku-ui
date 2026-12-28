@@ -44,6 +44,20 @@ pub struct ReauthForm {
     next: String,
 }
 
+/// Renders the htmx reauth form fragment (also used inside the terminal
+/// modal when a fresh password confirmation is needed).
+pub(super) fn reauth_partial_response(
+    csrf_token: &str,
+    next: &str,
+    error: Option<&str>,
+) -> Result<HttpResponse, AppError> {
+    render(&ReauthPartial {
+        csrf_token,
+        next,
+        error,
+    })
+}
+
 /// Prompts for the password again before sensitive actions (config reveal).
 /// Renders a full page, or an htmx modal fragment when requested.
 pub async fn reauth_form(
@@ -57,11 +71,7 @@ pub async fn reauth_form(
     let next = safe_next(&query.next);
     let flash = take_flash(&session);
     if is_htmx(&req) {
-        return render(&ReauthPartial {
-            csrf_token: &csrf_token,
-            next: &next,
-            error: None,
-        });
+        return reauth_partial_response(&csrf_token, &next, None);
     }
     let page = ReauthPage {
         email: &user.email,
@@ -74,7 +84,8 @@ pub async fn reauth_form(
 }
 
 /// Verifies the password and stamps `reauth_until` on the session, then
-/// redirects (or, for htmx, renders a success fragment the caller swaps in).
+/// redirects (or, for htmx, sends `HX-Redirect` so a modal-hosted form can
+/// return to a full page that reopens its pending action).
 pub async fn reauth_submit(
     state: web::Data<AppState>,
     session: Session,
@@ -90,11 +101,7 @@ pub async fn reauth_submit(
         let csrf_token = ensure_csrf(&session).await?;
         let error = "Invalid password.";
         if is_htmx(&req) {
-            return render(&ReauthPartial {
-                csrf_token: &csrf_token,
-                next: &next,
-                error: Some(error),
-            });
+            return reauth_partial_response(&csrf_token, &next, Some(error));
         }
         let page = ReauthPage {
             email: &user.email,
@@ -112,5 +119,13 @@ pub async fn reauth_submit(
         .insert(REAUTH_UNTIL, until)
         .map_err(|err| AppError::Internal(err.to_string()))?;
     set_flash(&session, FlashLevel::Success, "Verified — you can proceed.");
+    if is_htmx(&req) {
+        // The reauth form may be swapped into a modal (e.g. the terminal
+        // modal); a full-page redirect lets the target page reopen itself
+        // after the re-authentication window is stamped.
+        let mut response = HttpResponse::Ok();
+        response.insert_header(("HX-Redirect", next));
+        return Ok(response.finish());
+    }
     Ok(see_other(&next))
 }

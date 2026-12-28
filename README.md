@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/vital101/dokku-ui/actions/workflows/ci.yml/badge.svg)](https://github.com/vital101/dokku-ui/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-%E2%89%A51.94-orange)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-%E2%89%A51.95-orange)](https://www.rust-lang.org/)
 [![Dokku](https://img.shields.io/badge/Dokku-verified%200.38.4-1f6f8b)](https://dokku.com/)
 [![Container](https://img.shields.io/badge/GHCR-ghcr.io%2Fvital101%2Fdokku--ui-2b5dab)](https://github.com/vital101/dokku-ui/pkgs/container/dokku-ui)
 
@@ -13,7 +13,8 @@ with no `docker.sock`, no SPA, and no Node.
 Dokku UI runs as an ordinary Dokku app on the host it manages. Every action
 is a persisted, audited background job; every page is server-rendered
 (actix-web + Askama templates + HTMX partials + Tailwind, all behind a strict
-CSP with no inline JS/CSS).
+CSP with no inline JS and no inline CSS except the route-scoped style
+allowance xterm.js needs on the Processes page).
 
 ![Dokku UI app overview](docs/images/app-overview.png)
 
@@ -37,7 +38,9 @@ server (`examples/mock_server.rs`) — no real host involved.*
 - Lifecycle: create, destroy (typed-name confirmation), start/stop/restart/
   rebuild, scale per process type.
 - Tabs for Overview, Processes (formation, `ps:inspect`, resource
-  limits/reserves edit), Cron (run/suspend/resume, per-task and app-wide),
+  limits/reserves edit, and an interactive `dokku enter` terminal modal for
+  running containers behind re-auth), Cron (run/suspend/resume, per-task and
+  app-wide),
   Build (buildpacks order, builder, build dir, scheduler), Deploy, TLS,
   Services, Config (batched env editing), Domains (with DNS pre-check), Ports
   (+ proxy status), Logs (bounded viewer + live SSE tail), Activity, and
@@ -212,7 +215,8 @@ cache TTLs) is in [`docs/configuration.md`](docs/configuration.md).
 See [`SECURITY.md`](SECURITY.md) for reporting vulnerabilities and supported
 versions. In short: CSRF tokens on every POST (enforced by the `CsrfForm`
 extractor, not by convention), argon2id password hashing, server-side
-sessions in SQLite, a strict CSP with no inline scripts or styles, masked
+sessions in SQLite, a strict CSP with no inline scripts (the Processes page
+allows inline styles only for xterm.js's injected style nodes), masked
 secrets by default with re-auth-gated reveals (`Cache-Control: no-store`),
 and run-log redaction of config values, DSNs, basic-auth passwords, webhook
 secrets, and URL credentials before anything is persisted.

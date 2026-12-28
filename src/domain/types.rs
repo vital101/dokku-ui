@@ -487,7 +487,7 @@ impl ServiceStats {
     pub fn memory_percent(&self) -> Option<f64> {
         let used = self.memory_working_set_bytes()?;
         let base = self.memory_base_bytes()?;
-        (base > 0).then(|| used as f64 / base as f64 * 100.0)
+        (base > 0).then_some(used as f64 / base as f64 * 100.0)
     }
 
     pub fn memory_used_label(&self) -> String {
@@ -529,7 +529,7 @@ impl ServiceStats {
         let delta = self.cpu_delta_usec? as f64;
         let elapsed = self.elapsed_secs?;
         let cpus = self.cpus? as f64;
-        (elapsed > 0.0 && cpus > 0.0).then(|| delta / (elapsed * 1_000_000.0 * cpus) * 100.0)
+        (elapsed > 0.0 && cpus > 0.0).then_some(delta / (elapsed * 1_000_000.0 * cpus) * 100.0)
     }
 
     pub fn cpu_percent_label(&self) -> String {
@@ -556,7 +556,7 @@ impl ServiceStats {
     pub fn fs_percent(&self) -> Option<f64> {
         let used = self.fs_used_kb? as f64;
         let total = self.fs_total_kb? as f64;
-        (total > 0.0).then(|| used / total * 100.0)
+        (total > 0.0).then_some(used / total * 100.0)
     }
 
     pub fn fs_used_label(&self) -> String {
@@ -611,7 +611,7 @@ impl VolumeUsage {
     pub fn fs_percent(&self) -> Option<f64> {
         let used = self.fs_used_kb? as f64;
         let total = self.fs_total_kb? as f64;
-        (total > 0.0).then(|| used / total * 100.0)
+        (total > 0.0).then_some(used / total * 100.0)
     }
 
     pub fn fs_percent_label(&self) -> String {

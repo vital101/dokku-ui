@@ -62,6 +62,9 @@
   }
 
   document.addEventListener("keydown", function (event) {
+    // Let the terminal emulator's textarea own its keyboard shortcuts
+    // (Ctrl+K is kill-line in bash/readline).
+    if (event.target && event.target.closest && event.target.closest(".xterm")) return;
     if ((event.metaKey || event.ctrlKey) && (event.key === "k" || event.key === "K")) {
       event.preventDefault();
       open();

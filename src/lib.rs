@@ -11,7 +11,20 @@ pub mod settings;
 pub mod storage;
 pub mod web;
 
+/// Install rustls' process-wide provider before building reqwest clients.
+///
+/// reqwest 0.13 is built with `rustls-no-provider`, so it uses the same ring
+/// backend as russh instead of pulling a second aws-lc-rs stack (which also
+/// needs cmake). rustls deprecates this provider because ring lacks
+/// post-quantum key exchange; outbound calls here only reach the Docker Hub and
+/// GitHub APIs.
+fn install_tls_provider() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub async fn run(settings: settings::Settings) -> io::Result<()> {
+    install_tls_provider();
     storage::ensure_db_parent_dir(&settings.database_url)?;
     let pool = storage::connect(&settings.database_url)
         .await
@@ -92,4 +105,15 @@ pub async fn run(settings: settings::Settings) -> io::Result<()> {
         .bind(("0.0.0.0", settings.port))?
         .run()
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::install_tls_provider;
+
+    #[test]
+    fn ring_tls_provider_supports_reqwest_clients() {
+        install_tls_provider();
+        assert!(reqwest::Client::builder().build().is_ok());
+    }
 }

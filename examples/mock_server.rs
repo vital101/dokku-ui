@@ -21,12 +21,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use dokku_ui::dokku::client::{TerminalCommand, TerminalEvent};
 use dokku_ui::dokku::{
     CapabilitiesStore, DokkuClient, DokkuError, DokkuOutput, FakeResolver, MetricsStore,
     SnapshotStore,
 };
 use dokku_ui::domain::capabilities::CapabilityFamily;
 use dokku_ui::domain::command::DokkuCommand;
+use dokku_ui::domain::terminal::TerminalSize;
 use dokku_ui::images::{ImageTagError, ImageTagSource, ImageTagStore};
 use dokku_ui::plugin_versions::PluginVersionStore;
 use dokku_ui::settings::Settings;
@@ -141,7 +143,7 @@ impl DokkuClient for FixtureClient {
                 _ => ok(PS_REPORT),
             },
             DokkuCommand::PsScaleGet { app } => ok(sub(PS_SCALE, "roboswarm-server", app.as_str())),
-            DokkuCommand::PsInspect { .. } => ok(PS_INSPECT),
+            DokkuCommand::PsInspect { app } => ok(sub(PS_INSPECT, "alpha", app.as_str())),
             DokkuCommand::BuildsReport { app } => {
                 if app.as_str() == "1st-app" {
                     ok(BUILDS_FAILED)
@@ -220,6 +222,98 @@ impl DokkuClient for FixtureClient {
         _stdin: &str,
     ) -> Result<DokkuOutput, DokkuError> {
         self.exec(command).await
+    }
+
+    /// Fixture terminal: a tiny line-echo shell so the xterm modal can be
+    /// exercised in the mock server without a real Dokku host.
+    async fn open_terminal(
+        &self,
+        _command: &DokkuCommand,
+        _initial_size: TerminalSize,
+        mut commands: tokio::sync::mpsc::Receiver<TerminalCommand>,
+        events: tokio::sync::mpsc::Sender<TerminalEvent>,
+    ) -> Result<(), DokkuError> {
+        if events
+            .send(TerminalEvent::Output(b"\x1b[32mmock\x1b[0m$ ".to_vec()))
+            .await
+            .is_err()
+        {
+            return Err(DokkuError::StreamClosed);
+        }
+        let mut line = Vec::new();
+        while let Some(command) = commands.recv().await {
+            match command {
+                TerminalCommand::Resize(_) => {}
+                TerminalCommand::Close => {
+                    let _ = events
+                        .send(TerminalEvent::Closed {
+                            ok: true,
+                            message: "Terminal session ended.".to_owned(),
+                        })
+                        .await;
+                    return Ok(());
+                }
+                TerminalCommand::Data(data) => {
+                    for byte in data {
+                        match byte {
+                            b'\r' | b'\n' => {
+                                let input = String::from_utf8_lossy(&line).trim().to_owned();
+                                line.clear();
+                                let exiting = input == "exit";
+                                let mut output = if exiting {
+                                    b"\r\nlogout\r\n".to_vec()
+                                } else {
+                                    format!("\r\nmock: {input}\r\n").into_bytes()
+                                };
+                                output.extend(b"\x1b[32mmock\x1b[0m$ ");
+                                if events.send(TerminalEvent::Output(output)).await.is_err() {
+                                    return Err(DokkuError::StreamClosed);
+                                }
+                                if exiting {
+                                    let _ = events
+                                        .send(TerminalEvent::Closed {
+                                            ok: true,
+                                            message: "Terminal session ended.".to_owned(),
+                                        })
+                                        .await;
+                                    return Ok(());
+                                }
+                            }
+                            0x7f | 0x08 => {
+                                if line.pop().is_some()
+                                    && events
+                                        .send(TerminalEvent::Output(b"\x08 \x08".to_vec()))
+                                        .await
+                                        .is_err()
+                                {
+                                    return Err(DokkuError::StreamClosed);
+                                }
+                            }
+                            0x03 => {
+                                line.clear();
+                                if events
+                                    .send(TerminalEvent::Output(
+                                        b"^C\r\n\x1b[32mmock\x1b[0m$ ".to_vec(),
+                                    ))
+                                    .await
+                                    .is_err()
+                                {
+                                    return Err(DokkuError::StreamClosed);
+                                }
+                            }
+                            b if b >= 0x20 || b == b'\t' => {
+                                line.push(b);
+                                if events.send(TerminalEvent::Output(vec![b])).await.is_err() {
+                                    return Err(DokkuError::StreamClosed);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        Err(DokkuError::StreamClosed)
     }
 }
 

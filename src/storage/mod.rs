@@ -19,6 +19,7 @@ pub mod runs;
 pub mod service_image_config;
 pub mod sessions;
 pub mod snapshots;
+pub mod terminal_tickets;
 pub mod users;
 pub mod webhooks;
 

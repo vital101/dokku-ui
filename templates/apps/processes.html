@@ -1,5 +1,9 @@
 {% extends "apps/base_app.html" %}
 
+{% block head %}
+<link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+{% endblock %}
+
 {% block app_content %}
 <div id="app-panel"
      hx-get="/apps/{{ name }}/partials/processes"
@@ -7,4 +11,14 @@
      hx-swap="innerHTML">
   {% include "partials/loading.html" %}
 </div>
+{% if let Some(target) = open_terminal %}
+<div class="hidden"
+     hx-get="/apps/{{ name }}/terminal/modal?{{ target.kind() }}={{ target.value() }}"
+     hx-trigger="load"
+     hx-target="#modal-content"
+     hx-swap="innerHTML"></div>
+{% endif %}
+<script src="/static/vendor/xterm/xterm.js" defer></script>
+<script src="/static/vendor/xterm/addon-fit.js" defer></script>
+<script src="/static/js/terminal.js" defer></script>
 {% endblock %}

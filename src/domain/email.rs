@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Email(String);
@@ -9,14 +10,22 @@ impl Email {
     }
 }
 
-impl TryFrom<&str> for Email {
-    type Error = EmailError;
+impl FromStr for Email {
+    type Err = EmailError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         if !is_valid_email(value) {
             return Err(EmailError::Invalid(value.to_owned()));
         }
         Ok(Self(value.to_owned()))
+    }
+}
+
+impl TryFrom<&str> for Email {
+    type Error = EmailError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 

@@ -3,6 +3,26 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 
 use crate::domain::command::DokkuCommand;
+use crate::domain::terminal::TerminalSize;
+
+/// Browser-to-server terminal control frames. Input bytes are raw (keystrokes
+/// and pastes); resize updates the remote PTY; close ends only the channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalCommand {
+    Data(Vec<u8>),
+    Resize(TerminalSize),
+    Close,
+}
+
+/// Server-to-browser terminal events. Output chunks stay raw bytes so split
+/// UTF-8/ANSI sequences arrive intact for xterm to decode. `Closed` is the
+/// terminal channel's final word (remote shell exited, or a lifetime cap was
+/// reached); the SSH task then returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalEvent {
+    Output(Vec<u8>),
+    Closed { ok: bool, message: String },
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DokkuOutput {
@@ -100,5 +120,24 @@ pub trait DokkuClient: Send + Sync {
             let _ = sink.send(output.stdout.clone()).await;
         }
         Ok(output)
+    }
+
+    /// Runs an interactive terminal command (an allocated SSH PTY, no EOF on
+    /// stdin). Browser input arrives on `commands`; output/end events go to
+    /// `events`. The future resolves when the session ends or the viewer
+    /// disconnects. The default rejects the call; `RusshClient` and the mock
+    /// override it.
+    async fn open_terminal(
+        &self,
+        command: &DokkuCommand,
+        initial_size: TerminalSize,
+        commands: tokio::sync::mpsc::Receiver<TerminalCommand>,
+        events: tokio::sync::mpsc::Sender<TerminalEvent>,
+    ) -> Result<(), DokkuError> {
+        let _ = (command, initial_size, commands, events);
+        Err(DokkuError::Exit {
+            code: 2,
+            stderr: "this client does not support interactive terminals".to_owned(),
+        })
     }
 }

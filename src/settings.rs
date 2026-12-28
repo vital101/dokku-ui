@@ -63,6 +63,13 @@ pub struct Settings {
     /// Maximum lifetime of a viewer-driven live-log tail; `0` disables the
     /// cap (the SSE heartbeat still runs).
     pub log_stream_max_secs: u64,
+    /// Whether interactive app-container terminals are available at all.
+    pub terminal_enabled: bool,
+    /// Hard lifetime cap for an interactive terminal session; `0` disables it.
+    pub terminal_max_secs: u64,
+    /// Idle timeout for an interactive terminal session (no input or output);
+    /// `0` disables it.
+    pub terminal_idle_secs: u64,
     /// Settle delay before the post-deploy health check starts polling
     /// `ps:report` (a fresh deploy may still be starting its processes).
     pub deploy_health_settle_secs: u64,
@@ -232,6 +239,24 @@ impl Settings {
                 .map_err(|_| SettingsError::InvalidLogStreamMax(raw.clone()))?,
             None => 3_600,
         };
+        let terminal_enabled = match vars.get("TERMINAL_ENABLED") {
+            Some(raw) => raw
+                .parse::<bool>()
+                .map_err(|_| SettingsError::InvalidTerminalEnabled(raw.clone()))?,
+            None => true,
+        };
+        let terminal_max_secs = match vars.get("TERMINAL_MAX_SECS") {
+            Some(raw) => raw
+                .parse::<u64>()
+                .map_err(|_| SettingsError::InvalidTerminalMax(raw.clone()))?,
+            None => 3_600,
+        };
+        let terminal_idle_secs = match vars.get("TERMINAL_IDLE_SECS") {
+            Some(raw) => raw
+                .parse::<u64>()
+                .map_err(|_| SettingsError::InvalidTerminalIdle(raw.clone()))?,
+            None => 1_800,
+        };
         let deploy_health_settle_secs = match vars.get("DEPLOY_HEALTH_SETTLE_SECS") {
             Some(raw) => raw
                 .parse::<u64>()
@@ -278,6 +303,9 @@ impl Settings {
             image_tags_ttl_secs,
             plugin_versions_ttl_secs,
             log_stream_max_secs,
+            terminal_enabled,
+            terminal_max_secs,
+            terminal_idle_secs,
             deploy_health_settle_secs,
             deploy_health_interval_secs,
             deploy_health_attempts,
@@ -325,6 +353,12 @@ pub enum SettingsError {
     InvalidMetricsTtl(String),
     #[error("LOG_STREAM_MAX_SECS must be a valid u64, got `{0}`")]
     InvalidLogStreamMax(String),
+    #[error("TERMINAL_ENABLED must be a valid bool, got `{0}`")]
+    InvalidTerminalEnabled(String),
+    #[error("TERMINAL_MAX_SECS must be a valid u64, got `{0}`")]
+    InvalidTerminalMax(String),
+    #[error("TERMINAL_IDLE_SECS must be a valid u64, got `{0}`")]
+    InvalidTerminalIdle(String),
     #[error("DEPLOY_HEALTH_SETTLE_SECS must be a valid u64, got `{0}`")]
     InvalidDeployHealthSettle(String),
     #[error("DEPLOY_HEALTH_INTERVAL_SECS must be a valid u64, got `{0}`")]
@@ -383,6 +417,9 @@ mod tests {
         assert_eq!(settings.image_tags_ttl_secs, 21_600);
         assert_eq!(settings.plugin_versions_ttl_secs, 86_400);
         assert_eq!(settings.log_stream_max_secs, 3_600);
+        assert!(settings.terminal_enabled);
+        assert_eq!(settings.terminal_max_secs, 3_600);
+        assert_eq!(settings.terminal_idle_secs, 1_800);
         assert_eq!(settings.deploy_health_settle_secs, 10);
         assert_eq!(settings.deploy_health_interval_secs, 5);
         assert_eq!(settings.deploy_health_attempts, 6);
@@ -438,6 +475,9 @@ mod tests {
             ("METRICS_DU_EVERY_SECS", "1800"),
             ("METRICS_TTL_SECS", "86400"),
             ("LOG_STREAM_MAX_SECS", "120"),
+            ("TERMINAL_ENABLED", "false"),
+            ("TERMINAL_MAX_SECS", "600"),
+            ("TERMINAL_IDLE_SECS", "120"),
             ("DEPLOY_HEALTH_SETTLE_SECS", "1"),
             ("DEPLOY_HEALTH_INTERVAL_SECS", "2"),
             ("DEPLOY_HEALTH_ATTEMPTS", "3"),
@@ -481,6 +521,9 @@ mod tests {
         assert_eq!(settings.metrics_du_every_secs, 1_800);
         assert_eq!(settings.metrics_ttl_secs, 86_400);
         assert_eq!(settings.log_stream_max_secs, 120);
+        assert!(!settings.terminal_enabled);
+        assert_eq!(settings.terminal_max_secs, 600);
+        assert_eq!(settings.terminal_idle_secs, 120);
         assert_eq!(settings.deploy_health_settle_secs, 1);
         assert_eq!(settings.deploy_health_interval_secs, 2);
         assert_eq!(settings.deploy_health_attempts, 3);
@@ -581,6 +624,27 @@ mod tests {
         let err = Settings::from_map(&map(&[("LOG_STREAM_MAX_SECS", "forever")]))
             .expect_err("invalid max");
         assert!(matches!(err, SettingsError::InvalidLogStreamMax(_)));
+    }
+
+    #[test]
+    fn terminal_settings_parse_and_validate() {
+        for (key, expected) in [
+            ("TERMINAL_ENABLED", "InvalidTerminalEnabled"),
+            ("TERMINAL_MAX_SECS", "InvalidTerminalMax"),
+            ("TERMINAL_IDLE_SECS", "InvalidTerminalIdle"),
+        ] {
+            let err = Settings::from_map(&map(&[(key, "soon")])).expect_err(key);
+            assert!(format!("{err:?}").contains(expected), "{key}: {err:?}");
+        }
+        let settings = Settings::from_map(&map(&[
+            ("TERMINAL_ENABLED", "false"),
+            ("TERMINAL_MAX_SECS", "0"),
+            ("TERMINAL_IDLE_SECS", "0"),
+        ]))
+        .expect("zero disables caps");
+        assert!(!settings.terminal_enabled);
+        assert_eq!(settings.terminal_max_secs, 0);
+        assert_eq!(settings.terminal_idle_secs, 0);
     }
 
     #[test]
