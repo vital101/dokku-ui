@@ -140,6 +140,23 @@
   }
 }
 
+/* Completed toasts dismiss themselves after 3s (see static/js/toasts.js). */
+[data-toast][data-toast-leaving] {
+  pointer-events: none;
+  animation: toast-out 0.15s ease-in forwards;
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(0.25rem);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-toast][data-toast-leaving] {
+    animation: none;
+  }
+}
+
 /* Hover help on action buttons: a pure-CSS tooltip bubble. The CSP forbids
    inline styles, so the text travels in the data-tooltip attribute. Colors
    come from the slate CSS variables so the bubble stays readable in the

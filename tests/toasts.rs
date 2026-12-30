@@ -34,7 +34,7 @@ fn seeded_client() -> MockClient {
 }
 
 /// Seeds a run attributed to the session user (id 1 after setup).
-async fn seed_run(state: &AppState, operation: &str, ok: Option<bool>) {
+async fn seed_run(state: &AppState, operation: &str, ok: Option<bool>) -> String {
     let run_id = state
         .action_runs
         .insert_with(&NewRun {
@@ -63,6 +63,60 @@ async fn seed_run(state: &AppState, operation: &str, ok: Option<bool>) {
             .await
             .expect("finish");
     }
+    run_id
+}
+
+#[tokio::test]
+async fn completed_toast_rows_carry_auto_dismiss_hooks() {
+    let (state, _dir) = test_state_with_client(seeded_client()).await;
+    let queued = seed_run(&state, "app.restart", None).await;
+    let completed = seed_run(&state, "app.stop", Some(true)).await;
+    let app = test::init_service(build_app(state)).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/actions/toasts")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(
+        body.contains(&format!(r#"data-toast-run-id="{completed}""#)),
+        "completed row exposes its run id: {body}"
+    );
+    assert!(
+        body.contains(r#"data-toast-state="succeeded""#),
+        "completed row exposes its state: {body}"
+    );
+    assert!(
+        body.contains(&format!(r#"action="/actions/runs/{completed}/ack""#)),
+        "completed row has a fetchable ack endpoint: {body}"
+    );
+    assert!(
+        body.contains("data-toast-ack"),
+        "completed row marks its ack form: {body}"
+    );
+    assert!(
+        !body.contains(&format!(r#"action="/actions/runs/{queued}/ack""#)),
+        "queued row has no ack form: {body}"
+    );
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/")
+            .cookie(cookie)
+            .to_request(),
+    )
+    .await;
+    let body = get_body(resp).await;
+    assert!(
+        body.contains(r#"src="/static/js/toasts.js""#),
+        "base layout loads the auto-dismiss script: {body}"
+    );
 }
 
 #[tokio::test]
