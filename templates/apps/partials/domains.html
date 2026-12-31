@@ -43,13 +43,13 @@
             {% if can_manage %}
             <form hx-post="/apps/{{ name }}/domains/remove/confirm" action="/apps/{{ name }}/domains/remove"
                   method="post" hx-target="#modal-content" hx-swap="innerHTML"
-                  data-action-form class="inline">
+                  data-action-form data-busy-group="app-actions" class="inline">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="domain" value="{{ row.domain }}">
               <button type="submit"
                       data-tooltip="Remove this vhost: the proxy stops routing {{ row.domain }} to this app immediately, after a confirmation."
                       class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-slate-700">
-                Remove
+                <span class="app-action-label">Remove</span>
               </button>
             </form>
             {% endif %}
@@ -70,7 +70,7 @@
     </p>
     <form hx-post="/apps/{{ name }}/domains/add" action="/apps/{{ name }}/domains/add"
           method="post" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-4 flex items-end gap-2">
+          data-action-form data-busy-group="app-actions" class="mt-4 flex items-end gap-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
         <label for="add-domains" class="mb-1 block text-sm text-slate-400">Domains (space or comma separated)</label>
@@ -80,7 +80,7 @@
       <button type="submit"
               data-tooltip="Add these domains to the proxy in addition to the current vhosts; existing vhosts are kept."
               class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-        Add
+        <span class="app-action-label">Add</span>
       </button>
     </form>
   </div>
@@ -94,7 +94,7 @@
     </p>
     <form hx-post="/apps/{{ name }}/domains/set/confirm" action="/apps/{{ name }}/domains/set"
           method="post" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-4 flex items-end gap-2">
+          data-action-form data-busy-group="app-actions" class="mt-4 flex items-end gap-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
         <label for="set-domains" class="mb-1 block text-sm text-slate-400">All domains</label>
@@ -104,7 +104,7 @@
       <button type="submit"
               data-tooltip="Replace the complete vhost list — omitted domains are removed from the proxy immediately, after a confirmation."
               class="app-action rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-red-300 hover:bg-slate-700">
-        Replace
+        <span class="app-action-label">Replace</span>
       </button>
     </form>
     {% if !report.global_vhosts.is_empty() %}

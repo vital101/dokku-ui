@@ -3,8 +3,9 @@
 //
 //  * an action POST swaps a "run" fragment into the modal, which then streams
 //    the dokku command's output over Server-Sent Events;
-//  * every .app-action control is disabled while a run is in flight and the
-//    clicked one shows a spinner (styles in assets/input.css);
+//  * the clicked control and every control in its busy group stay disabled
+//    while the work is in flight (see static/js/busy.js), and the run's job
+//    lock is held until the stream reports the outcome;
 //  * when the run finishes, a green/red banner states the outcome, the page's
 //    data fragment refreshes, and buttons come back.
 //
@@ -12,8 +13,12 @@
 (function () {
   "use strict";
 
-  var runSource = null;
-  var pendingButton = null;
+  var busy = window.DokkuBusy;
+
+  // run url -> { runEl, token, source, finished } — one record per in-flight
+  // job, so closing a modal, opening a second run, or an unrelated htmx
+  // request can never cut short a stream or unlock a running job.
+  var runs = {};
 
   function overlay() {
     return document.querySelector("[data-modal-overlay]");
@@ -37,113 +42,96 @@
     }
     var c = modalContent();
     if (c) c.innerHTML = "";
-    // Closing the modal detaches the run element, so the stream's done
-    // handler can no longer reach it — stop the SSE connection here and
-    // re-enable the action buttons immediately. The run itself keeps going
-    // server-side (persisted job) and the toast tray tracks its outcome.
-    stopRun();
-    clearBusy();
+    // Deliberately does NOT stop the stream and does NOT release the job lock:
+    // the job keeps running server-side, the toast tray tracks its outcome,
+    // and the group stays locked until the stream reports done.
     window.dispatchEvent(new CustomEvent("modal:closed"));
   }
 
-  function setBusy(button) {
-    document.querySelectorAll(".app-action").forEach(function (el) {
-      if (el.tagName === "A") {
-        el.setAttribute("data-disabled", "");
-      } else {
-        el.disabled = true;
-      }
-    });
-    if (button) button.setAttribute("data-busy", "");
-  }
-
-  function clearBusy() {
-    document.querySelectorAll(".app-action").forEach(function (el) {
-      el.removeAttribute("data-disabled");
-      if (el.tagName !== "A") el.disabled = false;
-    });
-    document.querySelectorAll(".app-action[data-busy]").forEach(function (el) {
-      el.removeAttribute("data-busy");
-    });
-    pendingButton = null;
-  }
-
-  function stopRun() {
-    if (runSource) {
-      runSource.close();
-      runSource = null;
+  function releaseRun(record) {
+    if (record.token !== null && record.token !== undefined && busy) {
+      busy.release(record.token);
     }
+    record.token = null;
   }
 
-  function finishRun(run, ok, message) {
-    var outcome = run.querySelector("[data-run-outcome]");
+  function showOutcome(record, ok, message) {
+    var outcome = record.runEl.querySelector("[data-run-outcome]");
     if (outcome) {
       outcome.setAttribute("data-state", ok ? "ok" : "error");
       outcome.textContent = message;
       outcome.classList.remove("hidden");
     }
-    var spinner = run.querySelector("[data-run-spinner]");
+    var spinner = record.runEl.querySelector("[data-run-spinner]");
     if (spinner) spinner.classList.add("hidden");
-    clearBusy();
+  }
+
+  function refreshPanel(record) {
+    var refresh = record.runEl.getAttribute("data-refresh");
+    if (refresh && window.htmx) {
+      window.htmx.ajax("GET", refresh, { target: "#app-panel", swap: "innerHTML" });
+    }
   }
 
   function startRun(run) {
-    stopRun();
     var url = run.getAttribute("data-run-url");
-    if (!url) return;
+    if (!url || runs[url]) return;
 
-    var log = run.querySelector("[data-run-log]");
-    var finished = false;
-    runSource = new EventSource(url);
+    var record = {
+      runEl: run,
+      token: busy ? busy.claimJobToken() : null,
+      source: new EventSource(url),
+      finished: false,
+    };
+    runs[url] = record;
 
-    runSource.addEventListener("line", function (event) {
+    record.source.addEventListener("line", function (event) {
+      // A detached run keeps streaming for the lock; its log is dropped, the
+      // toast tray carries the outcome to the user instead.
+      if (!document.contains(run)) return;
+      var log = run.querySelector("[data-run-log]");
       if (!log) return;
       log.textContent += event.data + "\n";
       log.scrollTop = log.scrollHeight;
     });
 
-    runSource.addEventListener("done", function (event) {
-      finished = true;
-      stopRun();
+    record.source.addEventListener("done", function (event) {
+      record.finished = true;
+      record.source.close();
+      record.source = null;
       var payload;
       try {
         payload = JSON.parse(event.data);
       } catch (err) {
         payload = { ok: false, message: "Unexpected server response." };
       }
-      finishRun(run, !!payload.ok, payload.message || "");
+      releaseRun(record);
+      // Drop the record once the stream is finished: it holds the run element
+      // (and its log text), which must not stay reachable after the modal is
+      // cleared or replaced by the next run.
+      delete runs[url];
+      if (document.contains(run)) showOutcome(record, !!payload.ok, payload.message || "");
       if (payload.redirect) {
+        // Destroy and friends still leave the page even with the modal closed.
         window.location.href = payload.redirect;
         return;
       }
-      var refresh = run.getAttribute("data-refresh");
-      if (refresh && window.htmx) {
-        window.htmx.ajax("GET", refresh, { target: "#app-panel", swap: "innerHTML" });
-      }
+      refreshPanel(record);
     });
 
-    runSource.onerror = function () {
+    record.source.onerror = function () {
       // A reconnecting EventSource stays CONNECTING; only a killed stream
-      // (expired run, server error) is CLOSED.
-      if (finished || !runSource || runSource.readyState !== EventSource.CLOSED) return;
-      stopRun();
-      finishRun(run, false, "Lost connection to the action stream.");
+      // (expired run, server error) is CLOSED — that is the terminal failure.
+      if (record.finished || !record.source || record.source.readyState !== EventSource.CLOSED) {
+        return;
+      }
+      record.finished = true;
+      record.source = null;
+      releaseRun(record);
+      delete runs[url];
+      if (document.contains(run)) showOutcome(record, false, "Lost connection to the action stream.");
     };
   }
-
-  // Native submit (captured before htmx's own handler): fires for every
-  // data-action-form submission — button click or Enter key — regardless of
-  // how htmx shapes its event details.
-  document.addEventListener(
-    "submit",
-    function (event) {
-      var form = event.target;
-      if (form && form.matches && form.matches("[data-action-form]")) {
-        setBusy(pendingButton);
-      }
-    },
-    true
-  );
 
   document.body.addEventListener("htmx:afterSwap", function (event) {
     var target = event.detail.target;
@@ -160,26 +148,12 @@
     openModal();
     if (run) {
       startRun(run);
-    } else {
-      // Validation errors and the delete-confirm dialog have no run; make
-      // sure a failed submit never leaves the action buttons disabled.
-      clearBusy();
     }
+    // Validation errors and confirm dialogs have no run: busy.js releases the
+    // request's own lock in htmx:afterRequest, so nothing stays locked.
   });
 
-  document.body.addEventListener("htmx:responseError", clearBusy);
-  document.body.addEventListener("htmx:sendError", clearBusy);
-
   document.addEventListener("click", function (event) {
-    var action = event.target.closest(".app-action");
-    if (
-      action &&
-      action.tagName === "BUTTON" &&
-      action.form &&
-      action.form.matches("[data-action-form]")
-    ) {
-      pendingButton = action;
-    }
     if (event.target.closest("[data-run-close]") || event.target.closest("[data-modal-close]")) {
       closeModal();
       return;
@@ -231,19 +205,40 @@
   });
 
   // Copy-to-clipboard for readonly fields (push URL, deploy key). The field is
-  // named by id in data-copy; the button briefly confirms.
+  // named by id in data-copy; the button locks itself while the clipboard
+  // promise is pending and briefly confirms. Rejections are handled so a
+  // blocked clipboard never leaves the button locked.
+  var copyTimers = new WeakMap();
+
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-copy]");
     if (!button) return;
     var field = document.getElementById(button.getAttribute("data-copy"));
     if (!field || !navigator.clipboard) return;
     var value = field.value !== undefined ? field.value : field.textContent;
-    navigator.clipboard.writeText(value).then(function () {
-      var label = button.getAttribute("data-copy-label") || "Copy";
-      button.textContent = "Copied";
-      setTimeout(function () {
-        button.textContent = label;
-      }, 1500);
-    });
+    // The copy button locks only itself: a copy click must not disable the
+    // surrounding app/service toolbar it happens to sit inside.
+    var token = busy ? busy.lock(button, { group: button }) : null;
+    function release() {
+      if (token !== null && busy) busy.release(token);
+    }
+    navigator.clipboard.writeText(value).then(
+      function () {
+        release();
+        var label = button.getAttribute("data-copy-label") || "Copy";
+        button.textContent = "Copied";
+        if (copyTimers.has(button)) window.clearTimeout(copyTimers.get(button));
+        copyTimers.set(
+          button,
+          window.setTimeout(function () {
+            button.textContent = label;
+            copyTimers.delete(button);
+          }, 1500),
+        );
+      },
+      function () {
+        release();
+      },
+    );
   });
 })();

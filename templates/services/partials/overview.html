@@ -43,7 +43,7 @@
     </p>
     <form method="post" action="/services/{{ plugin }}/{{ service }}/expose"
           hx-post="/services/{{ plugin }}/{{ service }}/expose" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-3 flex items-end gap-3">
+          data-action-form data-busy-group="service-actions" class="mt-3 flex items-end gap-3">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div>
         <label for="ports" class="block text-xs font-medium text-slate-300">Host port or address:port</label>
@@ -63,7 +63,7 @@
     {% if can_manage %}
     <form method="post" action="/services/{{ plugin }}/{{ service }}/unexpose"
           hx-post="/services/{{ plugin }}/{{ service }}/unexpose" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-3">
+          data-action-form data-busy-group="service-actions" class="mt-3">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
               class="app-action rounded-md bg-slate-700 px-4 py-2 text-sm font-medium text-white hover:bg-slate-600">
@@ -118,7 +118,7 @@
     </p>
     <form method="post" action="/services/{{ plugin }}/{{ service }}/upgrade"
           hx-post="/services/{{ plugin }}/{{ service }}/upgrade" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-4 space-y-4">
+          data-action-form data-busy-group="service-actions" class="mt-4 space-y-4">
       <input id="upgrade-csrf" type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="current_definition" value="{{ info.definition }}">
       <input type="hidden" name="current_image_version" value="{{ upgrade_tag }}">
@@ -157,6 +157,7 @@
         {% if has_stored_env %}
         <button type="button" hx-post="/services/{{ plugin }}/{{ service }}/image-config/reveal"
                 hx-include="#upgrade-csrf" hx-target="#upgrade-env-field" hx-swap="innerHTML"
+                data-busy-group="upgrade-env-reveal"
                 class="mt-2 rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-slate-700">
           Reveal to edit
         </button>
@@ -284,7 +285,7 @@
     </p>
     <form method="post" action="/services/{{ plugin }}/{{ service }}/clone"
           hx-post="/services/{{ plugin }}/{{ service }}/clone" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-3 space-y-3">
+          data-action-form data-busy-group="service-actions" class="mt-3 space-y-3">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div>
         <label for="clone-name" class="block text-xs font-medium text-slate-300">New service name</label>

@@ -9,7 +9,7 @@
     </p>
     <form method="post" action="/apps/{{ name }}/delete"
           hx-post="/apps/{{ name }}/delete" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-4 space-y-4">
+          data-action-form data-busy-group="app-actions" class="mt-4 space-y-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div>
         <label for="confirm-name" class="block text-sm font-medium text-slate-300">

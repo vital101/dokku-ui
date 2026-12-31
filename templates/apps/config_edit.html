@@ -9,7 +9,12 @@
       lines that cannot be parsed are rejected. Values with single quotes or line breaks
       cannot be set over SSH and are rejected.
     </p>
-    <form method="post" action="/apps/{{ name }}/config" class="mt-4 space-y-4">
+    <!-- htmx action form: the apply job streams into the run modal, and the
+         app-actions group stays locked until the job reports its outcome. The
+         plain POST/redirect fallback stays intact for browsers without JS. -->
+    <form method="post" action="/apps/{{ name }}/config"
+          hx-post="/apps/{{ name }}/config" hx-target="#modal-content" hx-swap="innerHTML"
+          data-action-form data-busy-group="app-actions" class="mt-4 space-y-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <textarea name="env" rows="14" spellcheck="false"
                 class="field font-mono text-xs">{{ env }}</textarea>
@@ -17,8 +22,8 @@
         <a href="/apps/{{ name }}/config"
            class="rounded-md bg-slate-800 px-3 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-700">Cancel</a>
         <button type="submit"
-                class="rounded-md bg-emerald-700 px-4 py-1.5 text-sm font-medium on-accent hover:bg-emerald-800">
-          Apply changes
+                class="app-action rounded-md bg-emerald-700 px-4 py-1.5 text-sm font-medium on-accent hover:bg-emerald-800">
+          <span class="app-action-label">Apply changes</span>
         </button>
       </div>
     </form>

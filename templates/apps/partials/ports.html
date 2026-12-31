@@ -36,11 +36,11 @@
           <td class="py-2 text-right">
             {% if can_manage %}
             <form hx-post="/apps/{{ name }}/ports/remove" hx-target="#modal-content" hx-swap="innerHTML"
-                  method="post" data-action-form class="inline">
+                  method="post" data-action-form data-busy-group="app-actions" class="inline">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="mapping" value="{{ mapping }}">
               <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
-                Remove
+                <span class="app-action-label">Remove</span>
               </button>
             </form>
             {% endif %}
@@ -51,11 +51,11 @@
     </table>
     {% if can_manage %}
     <form hx-post="/apps/{{ name }}/ports/clear" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4">
+          method="post" data-action-form data-busy-group="app-actions" class="mt-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
               class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-slate-700">
-        Clear all mappings
+        <span class="app-action-label">Clear all mappings</span>
       </button>
     </form>
     {% endif %}
@@ -79,7 +79,7 @@
       (http, https, tcp, grpc), or a bare host port.
     </p>
     <form hx-post="/apps/{{ name }}/ports/add" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4 flex items-end gap-2">
+          method="post" data-action-form data-busy-group="app-actions" class="mt-4 flex items-end gap-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
         <label for="add-ports" class="mb-1 block text-sm text-slate-400">Mappings (space or comma separated)</label>
@@ -88,7 +88,7 @@
       </div>
       <button type="submit"
               class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-        Add
+        <span class="app-action-label">Add</span>
       </button>
     </form>
   </div>
@@ -99,7 +99,7 @@
       Sets the complete mapping list; omitted mappings are removed.
     </p>
     <form hx-post="/apps/{{ name }}/ports/set" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4 flex items-end gap-2">
+          method="post" data-action-form data-busy-group="app-actions" class="mt-4 flex items-end gap-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
         <label for="set-ports" class="mb-1 block text-sm text-slate-400">All mappings</label>
@@ -108,7 +108,7 @@
       </div>
       <button type="submit"
               class="app-action rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">
-        Replace
+        <span class="app-action-label">Replace</span>
       </button>
     </form>
   </div>

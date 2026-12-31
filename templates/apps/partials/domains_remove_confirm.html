@@ -11,7 +11,7 @@
     </p>
     <form method="post" action="/apps/{{ name }}/domains/remove"
           hx-post="/apps/{{ name }}/domains/remove" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-4">
+          data-action-form data-busy-group="app-actions" class="mt-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="domain" value="{{ raw }}">
       <div class="flex justify-end gap-3">

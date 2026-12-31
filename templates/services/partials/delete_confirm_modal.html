@@ -9,7 +9,7 @@
     </p>
     <form method="post" action="/services/{{ plugin }}/{{ service }}/destroy"
           hx-post="/services/{{ plugin }}/{{ service }}/destroy" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-4 space-y-4">
+          data-action-form data-busy-group="service-actions" class="mt-4 space-y-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div>
         <label for="confirm-name" class="block text-sm font-medium text-slate-300">

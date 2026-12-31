@@ -4,7 +4,7 @@
     <summary class="cursor-pointer text-sm font-medium text-white">Add a plugin</summary>
     <form method="post" action="/plugins/install"
           hx-post="/plugins/install" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-3 grid gap-3 sm:grid-cols-2">
+          data-action-form data-busy-group="plugin-actions" class="mt-3 grid gap-3 sm:grid-cols-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {% if show_core %}<input type="hidden" name="show_core" value="on">{% endif %}
       <div class="sm:col-span-2">
@@ -118,7 +118,7 @@
             {% if can_manage %}
             <form method="post" action="/plugins/update"
                   hx-post="/plugins/update" hx-target="#modal-content" hx-swap="innerHTML"
-                  data-action-form class="flex items-center justify-end gap-2">
+                  data-action-form data-busy-group="plugin-actions" class="flex items-center justify-end gap-2">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="name" value="{{ plugin.name }}">
               {% if show_core %}<input type="hidden" name="show_core" value="on">{% endif %}

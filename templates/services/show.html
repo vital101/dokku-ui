@@ -10,10 +10,10 @@
   </div>
 
   {% if can_manage %}
-  <div class="flex flex-wrap gap-3">
+  <div class="flex flex-wrap gap-3" data-busy-group="service-actions">
     <form method="post" action="/services/{{ plugin }}/{{ service }}/start"
           hx-post="/services/{{ plugin }}/{{ service }}/start" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form>
+          data-action-form data-busy-group="service-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
               class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
@@ -22,7 +22,7 @@
     </form>
     <form method="post" action="/services/{{ plugin }}/{{ service }}/stop"
           hx-post="/services/{{ plugin }}/{{ service }}/stop" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form>
+          data-action-form data-busy-group="service-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
               class="app-action rounded-md bg-amber-700 px-4 py-2 text-sm font-medium on-accent hover:bg-amber-800">
@@ -31,7 +31,7 @@
     </form>
     <form method="post" action="/services/{{ plugin }}/{{ service }}/restart"
           hx-post="/services/{{ plugin }}/{{ service }}/restart" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form>
+          data-action-form data-busy-group="service-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
               class="app-action rounded-md bg-slate-700 px-4 py-2 text-sm font-medium text-white hover:bg-slate-600">
@@ -42,7 +42,7 @@
        hx-get="/services/{{ plugin }}/{{ service }}/partials/delete-confirm" hx-target="#modal-content"
        hx-swap="innerHTML"
        class="app-action rounded-md bg-red-600 px-4 py-2 text-sm font-medium on-accent hover:bg-red-700">
-      Destroy service
+      <span class="app-action-label">Destroy service</span>
     </a>
   </div>
   {% endif %}

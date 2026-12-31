@@ -12,6 +12,12 @@
   <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
   <script src="/static/js/theme.js"></script>
   <script src="/static/js/htmx.min.js" defer></script>
+  <!-- busy.js wires htmx and native submits to the in-flight lock; actions.js
+       streams run output over SSE and holds the lock until the job finishes.
+       Deferred scripts run in order, so the controller is installed before any
+       request can be made. -->
+  <script src="/static/js/busy.js" defer></script>
+  <script src="/static/js/actions.js" defer></script>
   {% block head %}{% endblock %}
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100">

@@ -14,10 +14,10 @@
         </span>
         {% if can_manage %}
         <form hx-post="/apps/{{ name }}/unlock" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="inline">
+              method="post" data-action-form data-busy-group="app-actions" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
-            Unlock
+            <span class="app-action-label">Unlock</span>
           </button>
         </form>
         {% endif %}
@@ -27,10 +27,10 @@
         </span>
         {% if can_manage %}
         <form hx-post="/apps/{{ name }}/lock" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="inline">
+              method="post" data-action-form data-busy-group="app-actions" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
-            Lock
+            <span class="app-action-label">Lock</span>
           </button>
         </form>
         {% endif %}
@@ -47,7 +47,7 @@
     </p>
     {% if can_manage %}
     <form hx-post="/apps/{{ name }}/rename" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4 flex items-end gap-2">
+          method="post" data-action-form data-busy-group="app-actions" class="mt-4 flex items-end gap-2">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div>
         <label for="new-name" class="mb-1 block text-sm text-slate-400">New name</label>
@@ -56,7 +56,7 @@
       </div>
       <button type="submit"
               class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-        Rename
+        <span class="app-action-label">Rename</span>
       </button>
     </form>
     {% endif %}
@@ -77,17 +77,17 @@
       {% if maintenance_available && can_manage %}
       <div class="flex items-center gap-2">
         <form hx-post="/apps/{{ name }}/maintenance/enable" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="inline">
+              method="post" data-action-form data-busy-group="app-actions" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
-            Enable
+            <span class="app-action-label">Enable</span>
           </button>
         </form>
         <form hx-post="/apps/{{ name }}/maintenance/disable" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="inline">
+              method="post" data-action-form data-busy-group="app-actions" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
-            Disable
+            <span class="app-action-label">Disable</span>
           </button>
         </form>
       </div>
@@ -111,17 +111,17 @@
       {% if http_auth_available && can_manage %}
       <div class="flex items-center gap-2">
         <form hx-post="/apps/{{ name }}/http-auth/enable" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="inline">
+              method="post" data-action-form data-busy-group="app-actions" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
-            Enable
+            <span class="app-action-label">Enable</span>
           </button>
         </form>
         <form hx-post="/apps/{{ name }}/http-auth/disable" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="inline">
+              method="post" data-action-form data-busy-group="app-actions" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 hover:bg-slate-700">
-            Disable
+            <span class="app-action-label">Disable</span>
           </button>
         </form>
       </div>
@@ -130,7 +130,7 @@
     {% if http_auth_available && can_manage %}
     <div class="mt-4 grid gap-4 lg:grid-cols-2">
       <form hx-post="/apps/{{ name }}/http-auth/add-user" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="flex items-end gap-2">
+            method="post" data-action-form data-busy-group="app-actions" class="flex items-end gap-2">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div>
           <label for="auth-user" class="mb-1 block text-sm text-slate-400">Username</label>
@@ -144,11 +144,11 @@
         </div>
         <button type="submit"
                 class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-          Add user
+          <span class="app-action-label">Add user</span>
         </button>
       </form>
       <form hx-post="/apps/{{ name }}/http-auth/remove-user" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="flex items-end gap-2">
+            method="post" data-action-form data-busy-group="app-actions" class="flex items-end gap-2">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div>
           <label for="auth-remove-user" class="mb-1 block text-sm text-slate-400">Remove user</label>
@@ -157,7 +157,7 @@
         </div>
         <button type="submit"
                 class="app-action rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">
-          Remove
+          <span class="app-action-label">Remove</span>
         </button>
       </form>
     </div>
@@ -180,11 +180,11 @@
             <span class="font-mono text-sm text-white">{{ address }}</span>
             {% if can_manage %}
             <form hx-post="/apps/{{ name }}/http-auth/remove-allowed-ip" hx-target="#modal-content" hx-swap="innerHTML"
-                  method="post" data-action-form class="inline">
+                  method="post" data-action-form data-busy-group="app-actions" class="inline">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="address" value="{{ address }}">
               <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
-                Remove
+                <span class="app-action-label">Remove</span>
               </button>
             </form>
             {% endif %}
@@ -194,7 +194,7 @@
         {% endif %}
         {% if can_manage %}
         <form hx-post="/apps/{{ name }}/http-auth/add-allowed-ip" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="mt-4 flex items-end gap-2">
+              method="post" data-action-form data-busy-group="app-actions" class="mt-4 flex items-end gap-2">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <div class="flex-1">
             <label for="auth-add-ip" class="mb-1 block text-sm text-slate-400">Add address</label>
@@ -203,11 +203,11 @@
           </div>
           <button type="submit"
                   class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-            Add
+            <span class="app-action-label">Add</span>
           </button>
         </form>
         <form hx-post="/apps/{{ name }}/http-auth/set-allowed-ips" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="mt-4 flex items-end gap-2">
+              method="post" data-action-form data-busy-group="app-actions" class="mt-4 flex items-end gap-2">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <div class="flex-1">
             <label for="auth-set-ips" class="mb-1 block text-sm text-slate-400">Replace all (blank clears)</label>
@@ -216,7 +216,7 @@
           </div>
           <button type="submit"
                   class="app-action rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">
-            Replace
+            <span class="app-action-label">Replace</span>
           </button>
         </form>
         {% endif %}

@@ -9,11 +9,11 @@
     </p>
     {% if let Some(label) = rollback %}
     <form hx-post="/apps/{{ name }}/deploy/rollback" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4">
+          method="post" data-action-form data-busy-group="app-actions" class="mt-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
               class="app-action rounded-md bg-red-700 px-4 py-2 text-sm font-medium on-accent hover:bg-red-800">
-        Roll back to {{ label }}
+        <span class="app-action-label">Roll back to {{ label }}</span>
       </button>
     </form>
     {% endif %}
@@ -97,7 +97,7 @@
     </dl>
     {% if can_manage %}
     <form hx-post="/apps/{{ name }}/deploy/branch" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4 flex items-end gap-2 border-t border-slate-800/50 pt-4">
+          method="post" data-action-form data-busy-group="app-actions" class="mt-4 flex items-end gap-2 border-t border-slate-800/50 pt-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex-1">
         <label for="deploy-branch" class="mb-1 block text-sm text-slate-400">
@@ -109,7 +109,7 @@
       </div>
       <button type="submit"
               class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-        Save
+        <span class="app-action-label">Save</span>
       </button>
     </form>
     {% endif %}
@@ -123,7 +123,7 @@
       repositories are pre-selected; choose “Other…” for a new one.
     </p>
     <form hx-post="/apps/{{ name }}/deploy/sync" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4 grid gap-4 lg:grid-cols-4">
+          method="post" data-action-form data-busy-group="app-actions" class="mt-4 grid gap-4 lg:grid-cols-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="lg:col-span-2">
         <label for="sync-source" class="mb-1 block text-sm text-slate-400">Repository</label>
@@ -156,7 +156,7 @@
       <div class="lg:col-span-4">
         <button type="submit"
                 class="app-action rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-          Sync and deploy
+          <span class="app-action-label">Sync and deploy</span>
         </button>
       </div>
     </form>
@@ -172,7 +172,7 @@
         tags (latest or untagged) ask for an extra confirmation.
       </p>
       <form hx-post="/apps/{{ name }}/deploy/from-image" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="mt-4">
+            method="post" data-action-form data-busy-group="app-actions" class="mt-4">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label for="image-source" class="mb-1 block text-sm text-slate-400">Image</label>
         <select id="image-source" name="image_source" class="field"
@@ -188,7 +188,7 @@
         </div>
         <button type="submit"
                 class="app-action mt-4 rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-          Deploy
+          <span class="app-action-label">Deploy</span>
         </button>
       </form>
     </div>
@@ -199,7 +199,7 @@
         runs. https URLs only.
       </p>
       <form hx-post="/apps/{{ name }}/deploy/from-archive" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="mt-4">
+            method="post" data-action-form data-busy-group="app-actions" class="mt-4">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label for="archive-source" class="mb-1 block text-sm text-slate-400">Archive URL</label>
         <select id="archive-source" name="archive_source" class="field"
@@ -215,7 +215,7 @@
         </div>
         <button type="submit"
                 class="app-action mt-4 rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-          Deploy
+          <span class="app-action-label">Deploy</span>
         </button>
       </form>
     </div>
@@ -251,7 +251,7 @@
     </div>
     {% if can_manage %}
     <form hx-post="/apps/{{ name }}/webhooks" hx-target="#modal-content" hx-swap="innerHTML"
-          method="post" data-action-form class="mt-4 grid items-end gap-4 lg:grid-cols-5">
+          method="post" data-action-form data-busy-group="app-actions" class="mt-4 grid items-end gap-4 lg:grid-cols-5">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="lg:col-span-2">
         <label for="webhook-repo" class="mb-1 block text-sm text-slate-400">Repository</label>
@@ -283,7 +283,7 @@
         </label>
         <button type="submit"
                 class="app-action w-full rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium on-accent hover:bg-emerald-800">
-          Save
+          <span class="app-action-label">Save</span>
         </button>
       </div>
     </form>
@@ -298,11 +298,11 @@
         </button>
       </form>
       <form hx-post="/apps/{{ name }}/webhooks/remove" hx-target="#modal-content" hx-swap="innerHTML"
-            method="post" data-action-form class="inline">
+            method="post" data-action-form data-busy-group="app-actions" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit"
                 class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-slate-700">
-          Remove webhook
+          <span class="app-action-label">Remove webhook</span>
         </button>
       </form>
     </div>

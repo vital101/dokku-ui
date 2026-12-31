@@ -28,7 +28,7 @@
   <div id="live-log-panel" class="hidden rounded-lg border border-slate-800 bg-slate-900/50 p-4"
        data-app="{{ name }}">
     <div class="mb-3 flex items-center justify-between">
-      <div class="flex items-center gap-1">
+      <div class="flex items-center gap-1" data-busy-group="log-source">
         <button type="button" data-source="logs"
                 class="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">App</button>
         <button type="button" data-source="nginx:access-logs"
@@ -40,9 +40,13 @@
         <label for="live-process" class="text-xs text-slate-400">Process</label>
         <input id="live-process" type="text" data-log-process placeholder="all"
                class="field w-24 text-xs">
-        <button type="button" data-log-toggle
+        <!-- The group root is the toggle button itself, so Clear (a sibling
+             below) can never be a member of it. -->
+        <button type="button" data-log-toggle data-busy-group="log-toggle"
                 class="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium on-accent hover:bg-emerald-800">Pause</button>
-        <button type="button" data-log-clear
+        <!-- Clear is instantaneous and local: its own group keeps it usable
+             while Pause/Resume is opening a stream. -->
+        <button type="button" data-log-clear data-busy-group="log-clear"
                 class="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">Clear</button>
       </div>
     </div>

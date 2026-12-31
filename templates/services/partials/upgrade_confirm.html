@@ -30,7 +30,7 @@
     </p>
     <form method="post" action="/services/{{ v.plugin }}/{{ v.service }}/upgrade"
           hx-post="/services/{{ v.plugin }}/{{ v.service }}/upgrade"
-          hx-target="#modal-content" hx-swap="innerHTML" data-action-form class="mt-4">
+          hx-target="#modal-content" hx-swap="innerHTML" data-action-form data-busy-group="service-actions" class="mt-4">
       <input type="hidden" name="csrf_token" value="{{ v.csrf_token }}">
       <input type="hidden" name="confirmed" value="on">
       {% for field in v.fields %}
@@ -43,7 +43,7 @@
         </a>
         <button type="submit"
                 class="app-action rounded-md bg-red-700 px-4 py-2 text-sm font-medium on-accent hover:bg-red-800">
-          Upgrade and copy data
+          <span class="app-action-label">Upgrade and copy data</span>
         </button>
       </div>
     </form>

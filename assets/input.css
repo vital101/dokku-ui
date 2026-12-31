@@ -114,14 +114,33 @@
   /* WCAG 2.5.8 pointer target: at least 44 px tall regardless of py-* utility. */
   min-height: 2.75rem;
 }
-.app-action[data-disabled] {
-  pointer-events: none;
+/* In-flight lock (see static/js/busy.js): a locked control dims and refuses
+   the pointer. Anchors and role=button have no disabled attribute, so they
+   also get aria-disabled + tabindex="-1" and a JS activation guard —
+   pointer-events alone does not block the keyboard. */
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled,
+[data-busy-disabled] {
   opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
 }
-.app-action[data-busy] > .app-action-label {
+a[aria-disabled="true"],
+[role="button"][aria-disabled="true"] {
+  pointer-events: none;
+}
+/* The spinner sits only on the control that started the work (data-busy is
+   set on the trigger, never on the rest of the group), and hides that
+   control's label so the spinner never overlaps text. */
+[data-busy] {
+  position: relative;
+}
+[data-busy] > .app-action-label {
   visibility: hidden;
 }
-.app-action[data-busy]::after {
+[data-busy]::after {
   content: "";
   position: absolute;
   top: 50%;

@@ -6,7 +6,7 @@
     <p class="text-sm text-slate-400">{{ body }}</p>
     <form method="post" action="{{ post_url }}"
           hx-post="{{ post_url }}" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-4">
+          data-action-form data-busy-group="app-actions" class="mt-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="flex justify-end gap-3">
         <button type="button" data-modal-close

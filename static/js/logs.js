@@ -3,12 +3,21 @@
 // and Clear, backed by the generic SSE stream at
 // `/apps/{name}/logs/stream?source=…&tail=1`. Without JS the panel stays
 // hidden and the bounded htmx log viewer is all that renders.
+//
+// Opening a stream is async work, so the clicked control and its group
+// (`log-source` / `log-toggle`, see templates) stay disabled until the
+// connection opens or fails terminally — a double click cannot stack streams.
+// If the endpoint never opens (server down), a fallback timer unlocks the
+// group so the panel stays usable while EventSource keeps reconnecting.
+// Clear lives in its own group (`log-clear`) and stays usable while a stream
+// is opening.
 (function () {
   "use strict";
 
   var panel = document.getElementById("live-log-panel");
   if (!panel) return;
 
+  var busy = window.DokkuBusy;
   var app = panel.getAttribute("data-app");
   // Service panels set an explicit stream URL; app panels build source-aware
   // URLs from the data-app attribute.
@@ -18,6 +27,15 @@
   var processInput = panel.querySelector("[data-log-process]");
   var source = null;
   var currentSource = "logs";
+  // The control whose group is held while a stream is opening, plus its token.
+  var openingTrigger = null;
+  var openingToken = null;
+  // A stream whose endpoint is unreachable never reaches `open` (EventSource
+  // reconnects in `CONNECTING` forever), so the opening lock falls back on a
+  // timer: the controls unlock and the user can retry, while the connection
+  // keeps trying in the background.
+  var OPEN_FALLBACK_MS = 10000;
+  var openingTimer = null;
 
   function processFilter() {
     return processInput ? processInput.value.trim() : "";
@@ -37,9 +55,23 @@
     return url;
   }
 
-  function openStream() {
+  function releaseOpening() {
+    if (openingTimer !== null) {
+      window.clearTimeout(openingTimer);
+      openingTimer = null;
+    }
+    if (openingToken !== null && busy) busy.release(openingToken);
+    openingToken = null;
+  }
+
+  function openStream(trigger) {
     stopStream();
+    openingTrigger = trigger || openingTrigger;
+    if (busy && openingTrigger) openingToken = busy.lock(openingTrigger);
+    openingTimer = window.setTimeout(releaseOpening, OPEN_FALLBACK_MS);
+
     source = new EventSource(streamUrl());
+    source.addEventListener("open", releaseOpening);
     source.addEventListener("line", function (event) {
       log.textContent += event.data + "\n";
       log.scrollTop = log.scrollHeight;
@@ -48,7 +80,7 @@
     // reopen immediately so the panel keeps tailing without a visible gap.
     source.addEventListener("end", function () {
       stopStream();
-      openStream();
+      openStream(openingTrigger);
     });
     source.addEventListener("error", function (event) {
       // Only a server-sent error (which carries data) is terminal. Transport
@@ -72,13 +104,16 @@
       source.close();
       source = null;
     }
+    // Releasing the opening lock is idempotent, so the pause, clear, pagehide
+    // and terminal-error paths all share it.
+    releaseOpening();
   }
 
   panel.querySelectorAll("[data-source]").forEach(function (button) {
     button.addEventListener("click", function () {
       currentSource = button.getAttribute("data-source");
       log.textContent = "";
-      openStream();
+      openStream(button);
     });
   });
 
@@ -89,7 +124,7 @@
       toggle.classList.remove("bg-emerald-700", "hover:bg-emerald-800");
       toggle.classList.add("bg-slate-800");
     } else {
-      openStream();
+      openStream(toggle);
       toggle.textContent = "Pause";
       toggle.classList.add("bg-emerald-700", "hover:bg-emerald-800");
       toggle.classList.remove("bg-slate-800");
@@ -104,7 +139,8 @@
     processInput.addEventListener("change", function () {
       if (!source) return;
       log.textContent = "";
-      openStream();
+      // No clicked button on this path, so the toggle group holds the lock.
+      openStream(toggle);
     });
   }
 

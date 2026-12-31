@@ -5,19 +5,19 @@
       <div class="flex items-center gap-2">
         {% if can_manage && any_active %}
         <form hx-post="/apps/{{ name }}/cron/suspend-all" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="inline">
+              method="post" data-action-form data-busy-group="app-actions" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
-            Suspend all
+            <span class="app-action-label">Suspend all</span>
           </button>
         </form>
         {% endif %}
         {% if can_manage && any_suspended %}
         <form hx-post="/apps/{{ name }}/cron/resume-all" hx-target="#modal-content" hx-swap="innerHTML"
-              method="post" data-action-form class="inline">
+              method="post" data-action-form data-busy-group="app-actions" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="app-action rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium on-accent hover:bg-emerald-800">
-            Resume all
+            <span class="app-action-label">Resume all</span>
           </button>
         </form>
         {% endif %}
@@ -62,29 +62,29 @@
           <td class="py-2 text-right">
             <div class="flex justify-end gap-2">
               <form hx-post="/apps/{{ name }}/cron/run" hx-target="#modal-content" hx-swap="innerHTML"
-                    method="post" data-action-form class="inline">
+                    method="post" data-action-form data-busy-group="app-actions" class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="cron_id" value="{{ row.id }}">
                 <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
-                  Run now
+                  <span class="app-action-label">Run now</span>
                 </button>
               </form>
               {% if row.suspended %}
               <form hx-post="/apps/{{ name }}/cron/resume" hx-target="#modal-content" hx-swap="innerHTML"
-                    method="post" data-action-form class="inline">
+                    method="post" data-action-form data-busy-group="app-actions" class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="cron_id" value="{{ row.id }}">
                 <button type="submit" class="app-action rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium on-accent hover:bg-emerald-800">
-                  Resume
+                  <span class="app-action-label">Resume</span>
                 </button>
               </form>
               {% else %}
               <form hx-post="/apps/{{ name }}/cron/suspend" hx-target="#modal-content" hx-swap="innerHTML"
-                    method="post" data-action-form class="inline">
+                    method="post" data-action-form data-busy-group="app-actions" class="inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="cron_id" value="{{ row.id }}">
                 <button type="submit" class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
-                  Suspend
+                  <span class="app-action-label">Suspend</span>
                 </button>
               </form>
               {% endif %}

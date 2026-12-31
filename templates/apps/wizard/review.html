@@ -132,18 +132,18 @@
   {% if error.is_none() %}
   <form method="post" action="/apps/new/execute"
         hx-post="/apps/new/execute" hx-target="#modal-content" hx-swap="innerHTML"
-        data-action-form>
+        data-action-form data-busy-group="wizard-actions">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit"
             class="app-action rounded-md bg-blue-600 px-4 py-2 text-sm font-medium on-accent hover:bg-blue-700">
-      Create app
+      <span class="app-action-label">Create app</span>
     </button>
   </form>
   {% endif %}
 
   <div class="flex items-center gap-3">
     <a href="/apps/new/volumes" class="text-sm text-slate-400 hover:text-slate-200">Back</a>
-    <form method="post" action="/apps/new/reset" class="inline">
+    <form method="post" action="/apps/new/reset" data-busy-group="wizard-actions" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit"
               class="rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">

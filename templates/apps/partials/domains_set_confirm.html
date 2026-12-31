@@ -30,7 +30,7 @@
     </dl>
     <form method="post" action="/apps/{{ name }}/domains/set"
           hx-post="/apps/{{ name }}/domains/set" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form class="mt-4">
+          data-action-form data-busy-group="app-actions" class="mt-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="domains" value="{{ raw }}">
       <div class="flex justify-end gap-3">

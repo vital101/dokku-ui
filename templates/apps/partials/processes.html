@@ -10,7 +10,7 @@
     {% if can_manage && scale_note.is_none() %}
     <form method="post" action="/apps/{{ name }}/scale"
           hx-post="/apps/{{ name }}/scale" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form>
+          data-action-form data-busy-group="app-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% endif %}
 
@@ -53,7 +53,9 @@
           {% if can_manage && terminal_enabled %}
           <td class="py-2">
             {% if row.running > 0 %}
-            <button type="button"
+            <!-- Enter opens the terminal modal; it sits inside the scale form,
+                 so its own group keeps the scale controls usable. -->
+            <button type="button" data-busy-group="terminal-open"
                     hx-get="/apps/{{ name }}/terminal/modal?process={{ row.process_type }}"
                     hx-target="#modal-content" hx-swap="innerHTML"
                     class="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
@@ -172,7 +174,7 @@
     {% for resource in resource_rows %}
     <form method="post" action="/apps/{{ name }}/resources"
           hx-post="/apps/{{ name }}/resources" hx-target="#modal-content" hx-swap="innerHTML"
-          data-action-form
+          data-action-form data-busy-group="app-actions"
           class="mt-4 grid grid-cols-2 items-end gap-3 border-t border-slate-800/50 pt-4 lg:grid-cols-7">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="process_type" value="{{ resource.process_type }}">
@@ -208,11 +210,11 @@
       <div class="flex gap-2">
         <button type="submit" name="action" value="save"
                 class="app-action rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-medium on-accent hover:bg-emerald-800">
-          Save
+          <span class="app-action-label">Save</span>
         </button>
         <button type="submit" name="action" value="clear"
                 class="app-action rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
-          Clear
+          <span class="app-action-label">Clear</span>
         </button>
       </div>
     </form>

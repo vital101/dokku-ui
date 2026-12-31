@@ -9,7 +9,8 @@
 <div id="metrics-controls" class="flex items-center gap-1" hx-swap-oob="true">
   <form hx-get="/services/{{ plugin }}/{{ service }}/partials/metrics"
         hx-target="#metrics-panel"
-        hx-swap="innerHTML">
+        hx-swap="innerHTML"
+        data-busy-group="metrics-range">
     {% for option in ranges %}
     <button type="submit" name="range" value="{{ option.query() }}"
             aria-pressed="{% if option.query() == range.query() %}true{% else %}false{% endif %}"

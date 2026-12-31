@@ -357,6 +357,10 @@ async fn show_shell_renders_htmx_panel_tabs_and_actions() {
     );
     assert!(body.contains(r##"hx-target="#modal-content""##));
     assert!(body.contains("data-action-form"));
+    assert!(
+        body.contains(r#"data-busy-group="app-actions""#),
+        "action forms share the app-actions busy group"
+    );
     assert!(body.contains("data-modal-overlay"));
     assert!(body.contains("data-modal-card"));
     assert!(body.contains("data-modal-body"));
@@ -366,6 +370,10 @@ async fn show_shell_renders_htmx_panel_tabs_and_actions() {
         "delete opens the confirmation modal"
     );
     assert!(body.contains("/static/js/actions.js"));
+    assert!(
+        body.contains("/static/js/busy.js"),
+        "the busy controller loads from base.html"
+    );
 }
 
 #[tokio::test]
@@ -2348,6 +2356,10 @@ async fn delete_confirm_modal_renders_form_and_404s_unknown_app() {
     let body = get_body(resp).await;
     assert!(body.contains(r#"hx-post="/apps/alpha/delete""#), "{body}");
     assert!(body.contains("data-action-form"), "{body}");
+    assert!(
+        body.contains(r#"data-action-form data-busy-group="app-actions""#),
+        "the confirm form locks the app-actions group: {body}"
+    );
     assert!(body.contains(r#"name="name""#), "{body}");
     assert!(body.contains(r#"name="csrf_token""#), "{body}");
     assert!(!body.contains("<!doctype html>"), "fragment, not a page");
@@ -2701,6 +2713,106 @@ async fn config_edit_page_requires_reauth_and_enqueues_a_config_job() {
     .await;
     let body = get_body(resp).await;
     assert!(body.contains("config.set"), "{body}");
+}
+
+#[tokio::test]
+async fn config_update_htmx_run_completes_with_the_config_page_redirect() {
+    // The htmx Apply posts into the modal, so its run must carry the redirect
+    // to the config page (the no-JS path redirects there) and no refresh
+    // partial: the edit page has no `#app-panel` to swap into.
+    let (state, client, _dir) = harness(seeded_app_client().stub(
+        DokkuCommand::ConfigShow {
+            app: app_name("alpha"),
+        },
+        Ok(DokkuOutput::ok(CONFIG_FIXTURE)),
+    ))
+    .await;
+    let app = test::init_service(build_app(state.clone())).await;
+    let cookie = complete_setup(&app).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/reauth?next=/apps/alpha/config/edit")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    let reauth_csrf = extract_csrf(&get_body(resp).await);
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/reauth",
+            format!("csrf_token={reauth_csrf}&password=correct-horse-battery&next=%2Fapps%2Falpha%2Fconfig%2Fedit"),
+        )
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    let cookie = response_cookie(&resp).unwrap_or(cookie);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/apps/alpha/config/edit")
+            .cookie(cookie.clone())
+            .to_request(),
+    )
+    .await;
+    let csrf = extract_csrf(&get_body(resp).await);
+
+    let env = "SECRET_KEY=brand-new\n";
+    let resp = test::call_service(
+        &app,
+        form_request(
+            "/apps/alpha/config",
+            format!("csrf_token={csrf}&env={}", urlencode(env)),
+        )
+        .insert_header(("HX-Request", "true"))
+        .cookie(cookie.clone())
+        .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK, "htmx form streams a run");
+    assert_eq!(
+        resp.headers().get("HX-Redirect"),
+        None,
+        "the redirect rides in the run payload, not a header"
+    );
+    let body = get_body(resp).await;
+    assert!(body.contains("data-run-url"), "run fragment: {body}");
+    assert!(
+        !body.contains("data-refresh"),
+        "no panel refresh for the edit page: {body}"
+    );
+
+    let run_id = run_url(&body)
+        .strip_prefix("/actions/runs/")
+        .and_then(|rest| rest.strip_suffix("/events"))
+        .expect("run id in the run fragment")
+        .to_owned();
+
+    for _ in 0..200 {
+        if let Some(row) = state.action_runs.get(&run_id).await.expect("run")
+            && let Some(outcome) = row.outcome
+        {
+            assert!(outcome.ok, "config update succeeded: {outcome:?}");
+            assert_eq!(outcome.redirect, Some("/apps/alpha/config".to_owned()));
+            assert!(
+                client.calls().contains(&DokkuCommand::ConfigSet {
+                    app: app_name("alpha"),
+                    vars: vec![dokku_ui::domain::types::EnvVar {
+                        key: "SECRET_KEY".into(),
+                        value: "brand-new".into(),
+                    }],
+                }),
+                "the queued command ran"
+            );
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("run never finished: {run_id}");
 }
 
 #[tokio::test]

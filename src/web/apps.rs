@@ -527,7 +527,16 @@ pub async fn config_update(
     let name = path.into_inner();
     current_user(&state, &session).await?;
     if !reauth_valid_here(&session) {
-        return Ok(see_other(&format!("/reauth?next=/apps/{name}/config/edit")));
+        let next = format!("/apps/{name}/config/edit");
+        if is_htmx(&req) {
+            // The edit page is a full page, not a modal fragment: redirect the
+            // browser to reauth instead of swapping the reauth form into the
+            // run modal, mirroring the config reveal and service upgrade.
+            return Ok(HttpResponse::Ok()
+                .insert_header(("HX-Redirect", format!("/reauth?next={next}")))
+                .finish());
+        }
+        return Ok(see_other(&format!("/reauth?next={next}")));
     }
 
     let (_snapshot, app) = match state.snapshot.resolve_app(&name).await {
@@ -590,7 +599,10 @@ pub async fn config_update(
 
     let completion = RunCompletion {
         success_message: format!("Config updated for '{name}'."),
-        redirect: None,
+        // The htmx client navigates to the config page when the run succeeds,
+        // mirroring the no-JS redirect below. The edit page has no `#app-panel`
+        // to swap into, so it has no refresh partial either.
+        redirect: Some(format!("/apps/{name}/config")),
         refresh: RunRefresh::Reports,
     };
     if is_htmx(&req) {
@@ -605,7 +617,7 @@ pub async fn config_update(
                 plan,
                 completion,
                 redactions: redactions.clone(),
-                refresh_url: Some(format!("/apps/{name}/partials/config")),
+                refresh_url: None,
             },
         )
         .await;
